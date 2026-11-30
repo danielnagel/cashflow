@@ -5,6 +5,7 @@ import os
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pyotp
 import pytest
@@ -13,13 +14,14 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from pydantic import SecretStr
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, text
 
 from cashflow.auth import create_user, secret_cipher
 from cashflow.config import Mode, Settings, SourceKind
 from cashflow.main import create_app
 from cashflow.models import Base
 from cashflow.runtime import Runtime
+from cashflow.sources.fake import CHECKING
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -145,3 +147,46 @@ def login(
 
 def wait_for_fetch(client: TestClient) -> None:
     runtime_of(client).fetcher.join(timeout=30)
+
+
+@pytest.fixture
+def user(api: TestClient, clock: FrozenClock) -> TestClient:
+    """Logged in, bank locked."""
+    assert login(api, clock).status_code == 204
+    return api
+
+
+def unlock(client: TestClient, pin: str = FAKE_PIN) -> dict[str, Any]:
+    response = client.post("/api/bank/unlock", json={"pin": pin})
+    assert response.status_code == 202
+    wait_for_fetch(client)
+    status: dict[str, Any] = client.get("/api/bank/status").json()
+    return status
+
+
+def accounts(client: TestClient) -> dict[str, Any]:
+    result: dict[str, Any] = client.get("/api/accounts").json()
+    return result
+
+
+def account_id(client: TestClient, iban: str) -> str:
+    return str(next(a["id"] for a in accounts(client)["accounts"] if a["iban"] == iban))
+
+
+def select(client: TestClient, iban: str) -> None:
+    response = client.put("/api/session/account", json={"account_id": account_id(client, iban)})
+    assert response.status_code == 204
+    wait_for_fetch(client)
+
+
+@pytest.fixture
+def fetched(user: TestClient) -> TestClient:
+    """Unlocked, checking account chosen and all accounts fetched once."""
+    unlock(user)
+    select(user, CHECKING.iban)
+    return user
+
+
+def count(engine: Engine, sql: str, **params: object) -> int:
+    with engine.connect() as connection:
+        return int(connection.scalar(text(sql), params) or 0)

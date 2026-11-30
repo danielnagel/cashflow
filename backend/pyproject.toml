@@ -12,9 +12,11 @@ dependencies = [
     # Pinned: transaction hashes are built from raw fields, a parser change must be deliberate.
     "fints==5.0.1",
     "mt-940==5.1.1",
+    "pdfplumber>=0.11.11",
     "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.16.3",
     "pyotp>=2.12.0",
+    "python-multipart>=0.0.34",
     "qrcode>=8.2",
     "sqlalchemy>=2.1.9",
     "tzdata>=2026.6",

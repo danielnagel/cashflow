@@ -16,9 +16,15 @@ export function renderWithProviders(ui: ReactElement) {
 
 export type ApiMock = MockInstance<typeof fetch>;
 
-/** Answers fetch calls by path (without query string); unknown paths fail the test. */
+/** Computes the answer from the request, e.g. to tell methods apart. */
+export type Responder = (init: RequestInit | undefined) => unknown;
+
+/**
+ * Answers fetch calls by path (without query string); unknown paths fail the test. A route given
+ * as `respond(…)` computes its answer per request.
+ */
 export function mockApi(routes: Record<string, unknown>): ApiMock {
-  return vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
     const url = new URL(
       typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
       'http://localhost',
@@ -26,8 +32,18 @@ export function mockApi(routes: Record<string, unknown>): ApiMock {
     if (!(url.pathname in routes)) {
       return Promise.reject(new Error(`Unexpected request to ${url.pathname}`));
     }
-    return Promise.resolve(new Response(JSON.stringify(routes[url.pathname]), { status: 200 }));
+    const route = routes[url.pathname];
+    const body = route instanceof Respond ? route.responder(init) : route;
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
   });
+}
+
+class Respond {
+  constructor(readonly responder: Responder) {}
+}
+
+export function respond(responder: Responder): Respond {
+  return new Respond(responder);
 }
 
 export function account(overrides: Partial<Account> = {}): Account {

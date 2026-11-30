@@ -21,6 +21,7 @@ import {
   useUnlock,
 } from '@/lib/queries';
 import { cn } from '@/lib/utils';
+import { ImportPage } from '@/pages/ImportPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { OverviewPage } from '@/pages/OverviewPage';
 import { TransactionsPage } from '@/pages/TransactionsPage';
@@ -175,6 +176,10 @@ function Authenticated({ username }: { username: string }) {
             path="/transactions"
             element={<TransactionsPage key={selected.id} accountId={selected.id} />}
           />
+          <Route
+            path="/import"
+            element={<ImportPage accountId={selected.id} accountName={selected.name} />}
+          />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </div>
@@ -198,6 +203,9 @@ function Authenticated({ username }: { username: string }) {
             </NavLink>
             <NavLink to="/transactions" className={navClass}>
               {t('nav.transactions')}
+            </NavLink>
+            <NavLink to="/import" className={navClass}>
+              {t('nav.import')}
             </NavLink>
           </nav>
         )}

@@ -84,6 +84,60 @@ export type TransactionList = {
   pending: PendingTransaction[];
 };
 
+export type ImportStatus = 'new' | 'imported' | 'already_imported' | 'rejected';
+export type RejectReason =
+  | 'too_large'
+  | 'unreadable'
+  | 'unknown_layout'
+  | 'not_balanced'
+  | 'outside_period'
+  | 'unknown_account';
+export type StatementKind = 'month' | 'year';
+
+/** A transaction of a statement that a fetch already delivered with other texts. */
+export type ToleranceMatch = {
+  booking_date: string;
+  amount: string;
+  statement_name: string;
+  statement_purpose: string;
+  fetched_name: string;
+  fetched_purpose: string;
+};
+
+/** The check or import of one statement file. */
+export type StatementResult = {
+  file_name: string;
+  status: ImportStatus;
+  reason: RejectReason | null;
+  account_id: string | null;
+  account_name: string | null;
+  iban: string | null;
+  kind: StatementKind | null;
+  number: number | null;
+  period_start: string | null;
+  period_end: string | null;
+  opening_balance: string | null;
+  closing_balance: string | null;
+  balanced: boolean | null;
+  transaction_count: number | null;
+  new_count: number;
+  known_count: number;
+  matches: ToleranceMatch[];
+};
+
+export type StoredStatement = {
+  id: string;
+  kind: StatementKind;
+  number: number;
+  period_start: string;
+  period_end: string;
+  opening_balance: string;
+  closing_balance: string;
+  transaction_count: number;
+  imported_at: string;
+  chain_broken: boolean;
+};
+
 export type Kind = 'all' | 'income' | 'expense';
 export type SortField = 'booking_date' | 'amount' | 'counterparty_name';
 
@@ -115,7 +169,8 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
-    headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
+    // FormData sets its own multipart content type.
+    headers: typeof init?.body === 'string' ? { 'Content-Type': 'application/json' } : undefined,
   });
   if (!response.ok) {
     let code = 'unknown';
@@ -224,4 +279,25 @@ export function getTransactions(query: TransactionQuery): Promise<TransactionLis
     }
   }
   return request(`/api/transactions?${params.toString()}`);
+}
+
+function uploadStatements(path: string, files: File[]): Promise<StatementResult[]> {
+  const body = new FormData();
+  for (const file of files) {
+    body.append('files', file);
+  }
+  return request(path, { method: 'POST', body });
+}
+
+export function previewStatements(files: File[]): Promise<StatementResult[]> {
+  return uploadStatements('/api/statements/preview', files);
+}
+
+export function importStatements(files: File[]): Promise<StatementResult[]> {
+  return uploadStatements('/api/statements', files);
+}
+
+export function getStatements(accountId: string): Promise<StoredStatement[]> {
+  const params = new URLSearchParams({ account_id: accountId });
+  return request(`/api/statements?${params.toString()}`);
 }

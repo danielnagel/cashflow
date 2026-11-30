@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from fastapi import FastAPI
 
-from cashflow.api import accounts, auth, bank, health, ledger, testing
+from cashflow.api import accounts, auth, bank, health, ledger, statements, testing
 from cashflow.auth import Clock
 from cashflow.config import Mode, Settings
 from cashflow.db import make_engine
@@ -47,6 +47,7 @@ def create_app(settings: Settings | None = None, clock: Clock = utc_now) -> Fast
     app.include_router(bank.router, prefix="/api")
     app.include_router(accounts.router, prefix="/api")
     app.include_router(ledger.router, prefix="/api")
+    app.include_router(statements.router, prefix="/api")
     if settings.mode is Mode.E2E:
         app.include_router(testing.router, prefix="/api/_test")
     return app

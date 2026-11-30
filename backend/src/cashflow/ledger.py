@@ -1,4 +1,4 @@
-"""Stores fetched statements and derives coverage, gaps and balance checks."""
+"""Stores what a fetch delivered and checks it against the balances the bank reports."""
 
 import uuid
 from collections.abc import Sequence
@@ -6,21 +6,23 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from typing import cast
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from cashflow import coverage
 from cashflow.camt import CamtEntry, CamtError, CamtReport, parse
 from cashflow.models import (
     Account,
     BalanceSnapshot,
-    CoverageGap,
     PendingTransaction,
     Transaction,
 )
 from cashflow.normalize import normalize, with_hashes
 from cashflow.sources.base import Balance, BankAccount, Statement
+from cashflow.tolerance import Candidate, pair
 
 HISTORY_DAYS = 90
 """How far back the bank delivers transactions."""
@@ -31,12 +33,6 @@ REFETCH_INTERVAL = timedelta(minutes=15)
 class FetchWarning(StrEnum):
     STATEMENT_INCONSISTENT = "statement_inconsistent"
     BALANCE_MISMATCH = "balance_mismatch"
-
-
-@dataclass(frozen=True)
-class Gap:
-    start: date
-    end: date
 
 
 def earliest_available(today: date) -> date:
@@ -50,12 +46,6 @@ def fetch_start(covered_to: date | None, today: date) -> date:
     if covered_to is None:
         return earliest
     return max(covered_to - timedelta(days=OVERLAP_DAYS), earliest)
-
-
-def detect_gap(covered_to: date | None, start: date) -> Gap | None:
-    if covered_to is None or covered_to + timedelta(days=1) >= start:
-        return None
-    return Gap(covered_to + timedelta(days=1), start - timedelta(days=1))
 
 
 def fetch_due(last_fetched_at: datetime | None, now: datetime) -> bool:
@@ -82,7 +72,6 @@ class FetchResult:
     new_count: int
     skipped_count: int
     warning: FetchWarning | None
-    gap: Gap | None
 
 
 def upsert_accounts(session: Session, accounts: Sequence[BankAccount]) -> list[Account]:
@@ -158,11 +147,13 @@ def store_statement(
         _transaction_row(account.id, entry, hash_, source, now)
         for entry, hash_ in with_hashes(account.iban, booked)
     ]
+    unknown = _without_known_hashes(session, rows)
+    unknown = _replace_imported(session, account.id, unknown)
     new_count = 0
-    if rows:
+    if unknown:
         inserted = session.execute(
             insert(Transaction)
-            .values(rows)
+            .values(unknown)
             .on_conflict_do_nothing(index_elements=["hash"])
             .returning(Transaction.id)
         )
@@ -205,17 +196,81 @@ def store_statement(
         if balance_difference(balance.amount, Decimal(booked_since_start or 0), openings[0]):
             warning = FetchWarning.BALANCE_MISMATCH
 
-    gap = detect_gap(account.covered_to, start)
-    if gap is not None:
-        session.add(
-            CoverageGap(account_id=account.id, gap_from=gap.start, gap_to=gap.end, detected_at=now)
-        )
-        account.covered_from = start
-    elif account.covered_from is None or account.covered_from > start:
-        account.covered_from = start
-    account.covered_to = max(today, account.covered_to or today)
+    coverage.add_fetch_period(session, account.id, start, today)
+    coverage.refresh(session, account, now)
     account.last_fetched_at = now
 
-    return FetchResult(
-        new_count=new_count, skipped_count=len(rows) - new_count, warning=warning, gap=gap
+    return FetchResult(new_count=new_count, skipped_count=len(rows) - new_count, warning=warning)
+
+
+def _without_known_hashes(
+    session: Session, rows: list[dict[str, object]]
+) -> list[dict[str, object]]:
+    if not rows:
+        return []
+    known = set(
+        session.scalars(
+            select(Transaction.hash).where(Transaction.hash.in_([r["hash"] for r in rows]))
+        )
+    )
+    return [r for r in rows if r["hash"] not in known]
+
+
+# Fields a fetch brings for a transaction that so far only came from an account statement.
+FETCHED_FIELDS = (
+    "value_date",
+    "currency",
+    "counterparty_name",
+    "counterparty_iban",
+    "purpose",
+    "posting_text",
+    "creditor_id",
+    "mandate_ref",
+    "end_to_end_ref",
+    "card_payment",
+    "raw",
+    "hash",
+    "source",
+)
+
+
+def _replace_imported(
+    session: Session, account_id: uuid.UUID, rows: list[dict[str, object]]
+) -> list[dict[str, object]]:
+    """Overwrites transactions imported from account statements with the fetched data of the
+    same transaction, which carries more details. Keeps their id, order and statement. Returns
+    the rows that are not known in any form."""
+    if not rows:
+        return []
+    imported = list(
+        session.scalars(
+            select(Transaction)
+            .where(
+                Transaction.account_id == account_id,
+                Transaction.source == "pdf",
+                Transaction.booking_date.in_({r["booking_date"] for r in rows}),
+            )
+            .order_by(Transaction.booking_date, Transaction.seq)
+        )
+    )
+    pairs = pair(
+        [_candidate(r) for r in rows],
+        [Candidate(t.booking_date, t.amount, t.counterparty_name, t.purpose) for t in imported],
+    )
+    for row_index, imported_index in pairs.items():
+        row = rows[row_index]
+        session.execute(
+            update(Transaction)
+            .where(Transaction.id == imported[imported_index].id)
+            .values({field: row[field] for field in FETCHED_FIELDS})
+        )
+    return [r for i, r in enumerate(rows) if i not in pairs]
+
+
+def _candidate(row: dict[str, object]) -> Candidate:
+    return Candidate(
+        cast(date, row["booking_date"]),
+        cast(Decimal, row["amount"]),
+        cast(str, row["counterparty_name"]),
+        cast(str, row["purpose"]),
     )

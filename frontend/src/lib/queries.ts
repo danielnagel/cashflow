@@ -4,6 +4,7 @@ import {
   getBankStatus,
   getMe,
   getMonthlySummary,
+  getStatements,
   getTransactions,
   lockBank,
   login,
@@ -22,6 +23,7 @@ export const keys = {
   accounts: ['accounts'] as const,
   summary: ['summary'] as const,
   transactions: ['transactions'] as const,
+  statements: ['statements'] as const,
 };
 
 export function useMe() {
@@ -63,6 +65,13 @@ export function useTransactions(query: TransactionQuery, enabled = true) {
     queryFn: () => getTransactions(query),
     placeholderData: keepPreviousData,
     enabled,
+  });
+}
+
+export function useStatements(accountId: string) {
+  return useQuery({
+    queryKey: [...keys.statements, accountId],
+    queryFn: () => getStatements(accountId),
   });
 }
 

@@ -4,7 +4,11 @@ import pytest
 from sqlalchemy import Engine, text
 
 from cashflow.config import Mode
-from tests.conftest import APP, client_for
+from cashflow.sources.fake import CHECKING, LOAN
+from cashflow.statement_pdf import parse
+from tests.conftest import APP, FrozenClock, client_for
+
+STATEMENT = {"iban": CHECKING.iban, "period": "2026-10"}
 
 
 @pytest.mark.parametrize("mode", [Mode.PROD, Mode.DEV])
@@ -15,6 +19,7 @@ def test_testing_endpoints_do_not_exist_outside_e2e_mode(migrated: None, mode: M
         assert client.put("/api/_test/bank", json={"scenario": "ok"}).status_code == 404
         assert client.get("/api/_test/bank").status_code == 404
         assert client.post("/api/_test/age", json={"days": 100}).status_code == 404
+        assert client.get("/api/_test/statement", params=STATEMENT).status_code == 404
 
 
 def test_reset_empties_all_tables_in_e2e_mode(app_engine: Engine) -> None:
@@ -33,3 +38,21 @@ def test_reset_empties_all_tables_in_e2e_mode(app_engine: Engine) -> None:
 
     with app_engine.connect() as connection:
         assert connection.scalar(text("SELECT count(*) FROM account")) == 0
+
+
+def test_statement_of_the_fake_bank(migrated: None, clock: FrozenClock) -> None:
+    with client_for(APP.model_copy(update={"mode": Mode.E2E}), clock) as client:
+        response = client.get("/api/_test/statement", params=STATEMENT)
+        broken = client.get("/api/_test/statement", params={**STATEMENT, "unbalanced": True})
+        foreign = client.get("/api/_test/statement", params={**STATEMENT, "foreign": True})
+        current = client.get("/api/_test/statement", params={**STATEMENT, "period": "2026-11"})
+        this_year = client.get("/api/_test/statement", params={**STATEMENT, "period": "2026"})
+        loan = client.get("/api/_test/statement", params={**STATEMENT, "iban": LOAN.iban})
+
+    assert response.headers["content-type"] == "application/pdf"
+    statement = parse(response.content)
+    assert (statement.iban, statement.month, statement.balanced) == (CHECKING.iban, 10, True)
+    assert not parse(broken.content).balanced
+    assert parse(foreign.content).iban != CHECKING.iban
+    assert current.status_code == this_year.status_code == 422
+    assert loan.status_code == 404

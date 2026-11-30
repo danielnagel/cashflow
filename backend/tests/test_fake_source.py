@@ -12,7 +12,16 @@ from cashflow.sources.base import (
     TanRequiredError,
     TransactionSource,
 )
-from cashflow.sources.fake import CHECKING, LOAN, SAVINGS, FakeControl, FakeScenario, FakeSource
+from cashflow.sources.fake import (
+    CHECKING,
+    LOAN,
+    SAVINGS,
+    FakeControl,
+    FakeScenario,
+    FakeSource,
+    statement_pdf,
+)
+from cashflow.statement_pdf import parse
 from tests import camt
 
 TODAY = date(2026, 11, 17)
@@ -138,3 +147,20 @@ def test_days_ahead_moves_the_bank_into_the_future() -> None:
 
     with source.session() as session:
         assert session.balance(CHECKING.iban).date == TODAY + timedelta(days=3)
+
+
+def test_statements_continue_each_other_and_balance() -> None:
+    months = [parse(statement_pdf(1, CHECKING.iban, 2026, month)) for month in (1, 2, 3)]
+    year = parse(statement_pdf(1, SAVINGS.iban, 2025, None))
+
+    assert all(m.balanced for m in [*months, year])
+    assert [m.number for m in months] == [1, 2, 3]
+    assert months[0].closing_balance == months[1].opening_balance
+    assert months[1].closing_balance == months[2].opening_balance
+    assert year.kind == "year"
+    assert year.opening_balance == Decimal("5000.00")
+
+
+def test_no_statements_for_an_account_without_transactions() -> None:
+    with pytest.raises(KeyError):
+        statement_pdf(1, LOAN.iban, 2026, 1)

@@ -1,57 +1,24 @@
 import logging
 from collections import Counter
 from datetime import timedelta
-from typing import Any
+from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
 from cashflow.sources.fake import CHECKING, SAVINGS, FakeScenario
-from tests.conftest import FAKE_PIN, FrozenClock, login, runtime_of, wait_for_fetch
-
-
-@pytest.fixture
-def user(api: TestClient, clock: FrozenClock) -> TestClient:
-    """Logged in, bank locked."""
-    assert login(api, clock).status_code == 204
-    return api
-
-
-def unlock(client: TestClient, pin: str = FAKE_PIN) -> dict[str, Any]:
-    response = client.post("/api/bank/unlock", json={"pin": pin})
-    assert response.status_code == 202
-    wait_for_fetch(client)
-    status: dict[str, Any] = client.get("/api/bank/status").json()
-    return status
-
-
-def accounts(client: TestClient) -> dict[str, Any]:
-    result: dict[str, Any] = client.get("/api/accounts").json()
-    return result
-
-
-def account_id(client: TestClient, iban: str) -> str:
-    return str(next(a["id"] for a in accounts(client)["accounts"] if a["iban"] == iban))
-
-
-def select(client: TestClient, iban: str) -> None:
-    response = client.put("/api/session/account", json={"account_id": account_id(client, iban)})
-    assert response.status_code == 204
-    wait_for_fetch(client)
-
-
-@pytest.fixture
-def fetched(user: TestClient) -> TestClient:
-    """Unlocked, checking account chosen and all accounts fetched once."""
-    unlock(user)
-    select(user, CHECKING.iban)
-    return user
-
-
-def count(engine: Engine, sql: str, **params: object) -> int:
-    with engine.connect() as connection:
-        return int(connection.scalar(text(sql), params) or 0)
+from tests.conftest import (
+    FAKE_PIN,
+    FrozenClock,
+    accounts,
+    count,
+    login,
+    runtime_of,
+    select,
+    unlock,
+    wait_for_fetch,
+)
 
 
 def test_bank_is_locked_until_the_pin_is_entered(user: TestClient) -> None:
@@ -215,8 +182,27 @@ def test_fetch_after_more_than_90_days_reports_a_gap(
 
     checking = accounts(fetched)["accounts"][0]
     assert checking["gaps"] == [{"start": "2026-11-18", "end": "2026-11-27"}]
-    assert checking["covered_from"] == "2026-11-28"
+    assert checking["covered_from"] == "2026-08-20", "the older coverage stays"
     assert checking["covered_to"] == "2027-02-25"
+
+
+def test_balance_before_a_gap_is_anchored_to_the_fetch_before_it(
+    fetched: TestClient, clock: FrozenClock
+) -> None:
+    first_balance = Decimal(accounts(fetched)["accounts"][0]["balance"]["amount"])
+    clock.advance(timedelta(days=100))
+
+    login(fetched, clock)
+    wait_for_fetch(fetched)
+
+    checking = accounts(fetched)["accounts"][0]
+    params = {"account_id": checking["id"], "to_date": "2026-11-17", "page_size": 1}
+    (before_gap,) = fetched.get("/api/transactions", params=params).json()["items"]
+    (newest,) = fetched.get(
+        "/api/transactions", params={"account_id": checking["id"], "page_size": 1}
+    ).json()["items"]
+    assert Decimal(before_gap["balance_after"]) == first_balance
+    assert Decimal(newest["balance_after"]) == Decimal(checking["balance"]["amount"])
 
 
 def test_login_fetches_only_if_the_last_fetch_is_older_than_15_minutes(

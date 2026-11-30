@@ -1,5 +1,6 @@
 import { RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -79,7 +80,12 @@ export function BankStatusBar({ status, account, busy, onFetch, onLock, onUnlock
       {account.gaps.map((gap) => (
         <Alert key={gap.start} data-testid="gap-warning">
           <AlertDescription>
-            {t('bank.gap', { from: format.date(gap.start), to: format.date(gap.end) })}
+            <span>
+              {t('bank.gap', { from: format.date(gap.start), to: format.date(gap.end) })}{' '}
+              <Link to="/import" className="font-medium underline underline-offset-4">
+                {t('bank.gapAction')}
+              </Link>
+            </span>
           </AlertDescription>
         </Alert>
       ))}

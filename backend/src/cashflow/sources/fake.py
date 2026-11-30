@@ -2,7 +2,8 @@
 
 The generated ledger mimics a typical German checking account: salary at the end of the month,
 rent and savings by standing order, SEPA direct debits with creditor ID and mandate, Visa card
-payments and, every month, two identical bakery payments on the same day.
+payments and, every month, two identical bakery payments on the same day. The same ledger is
+available as account statements (PDF): monthly for the checking, yearly for the savings account.
 
 Every month is generated from its own seed, so a month looks the same no matter on which day the
 bank is asked. Direct debits and card payments of the next days are delivered as pending and
@@ -19,7 +20,7 @@ from decimal import Decimal
 from enum import StrEnum
 from zoneinfo import ZoneInfo
 
-from cashflow.sources import camt_writer
+from cashflow.sources import camt_writer, statement_writer
 from cashflow.sources.base import (
     Balance,
     BankAccount,
@@ -72,6 +73,7 @@ STANDING_ORDER_OUT = ("NMSC", ("PMNT", "ICDT", "SDVA"), "Dauerauftrag/Terminuebe
 STANDING_ORDER_IN = ("NMSC", ("PMNT", "RCDT", "SDVA"), "Gutschrift aus Dauerauftrag")
 SALARY = ("NMSC", ("PMNT", "RCDT", "ESCT"), "Gehalt/Rente")
 CLOSING = ("NMSC", ("ACMT", "MCOP", "OTHR"), "Abschluss")
+FEE = ("NMSC", ("ACMT", "MDOP", "CHRG"), "Entgelt")
 
 
 @dataclass(frozen=True)
@@ -287,6 +289,16 @@ class _Month:
         )
         checking.entries.extend([twin, twin])
 
+        checking.entries.append(
+            self.entry(
+                FEE,
+                self.day(4),
+                Decimal("-1.49"),
+                "Beispielbank",
+                ("DEBITKARTE 4321 MONATLICHES ENTGELT", "DEBITKARTE"),
+            )
+        )
+
         if self.month == 12:
             savings.entries.append(
                 self.entry(
@@ -391,3 +403,79 @@ class FakeSource:
             raise BankUnreachableError
         today = self._today or datetime.now(ZoneInfo("Europe/Berlin")).date()
         yield _FakeSession(self.seed, today + timedelta(days=self.control.days_ahead))
+
+
+STATEMENT_POSTING_TEXTS = {
+    DIRECT_DEBIT[2]: "Lastschrift",
+    TRANSFER_OUT[2]: "Ueberweisung",
+    STANDING_ORDER_OUT[2]: "Dauerauftrag",
+    STANDING_ORDER_IN[2]: "Gutschrift",
+    SALARY[2]: "Gehalt/Rente",
+    CLOSING[2]: "Abschluss",
+    FEE[2]: "Entgelt",
+}
+REFERENCE_PREFIXES = ("EREF+", "MREF+", "CRED+")
+
+
+def _surname(name: str) -> str:
+    return name.rsplit(" ", 1)[-1]
+
+
+def _statement_booking(entry: Entry) -> statement_writer.Booking:
+    references = {
+        line[:5]: line[5:] for line in entry.purpose if line.startswith(REFERENCE_PREFIXES)
+    }
+    return statement_writer.Booking(
+        booking_date=entry.booking_date,
+        value_date=entry.value_date,
+        amount=entry.amount,
+        posting_text=STATEMENT_POSTING_TEXTS[entry.posting_text],
+        # Like the real bank, the statement shows the account holder for its own fees.
+        name=_surname(CHECKING.owner_name)
+        if entry.posting_text == FEE[2]
+        else entry.counterparty_name.strip(),
+        purpose=tuple(line for line in entry.purpose if not line.startswith(REFERENCE_PREFIXES)),
+        mandate=references.get("MREF+"),
+        reference=references.get("EREF+"),
+    )
+
+
+def statement_pdf(
+    seed: int,
+    iban: str,
+    year: int,
+    month: int | None,
+    *,
+    unbalanced: bool = False,
+    shown_iban: str | None = None,
+) -> bytes:
+    """The account statement of a month (checking account) or a year (savings account) as the
+    bank would print it. Raises KeyError for an account without statements."""
+    account = next((a for a in ACCOUNTS if a.iban == iban and a.supports_transactions), None)
+    if account is None:
+        raise KeyError(iban)
+    start = date(year, month or 1, 1)
+    end = _day(year, month or 12, 31)
+    ledger = _ledgers(seed, end)[iban]
+    opening = ledger.opening + sum(
+        (e.amount for e in ledger.entries if e.booking_date < start), Decimal(0)
+    )
+    bookings = tuple(
+        _statement_booking(e) for e in ledger.entries if start <= e.booking_date <= end
+    )
+    closing = opening + sum((b.amount for b in bookings), Decimal(0))
+    return statement_writer.render(
+        statement_writer.StatementDocument(
+            account_label=account.product_name,
+            account_number=account.account_number,
+            iban=shown_iban or iban,
+            bic=account.bic,
+            year=year,
+            month=month,
+            number=month or 1,
+            issued=end,
+            opening=opening,
+            closing=closing + Decimal("0.01") if unbalanced else closing,
+            bookings=bookings,
+        )
+    )

@@ -13,6 +13,7 @@ from sqlalchemy import (
     MetaData,
     Numeric,
     String,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -59,6 +60,29 @@ class AppUser(Base):
     created_at: Mapped[datetime] = mapped_column(Timestamp)
 
 
+class Statement(Base):
+    """An imported account statement. The file itself is not kept, only its data and hash."""
+
+    __tablename__ = "statement"
+    __table_args__ = (
+        CheckConstraint("kind IN ('month', 'year')", name="kind"),
+        UniqueConstraint("account_id", "period_start", "period_end"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("account.id"), index=True)
+    layout: Mapped[str]
+    kind: Mapped[str]
+    number: Mapped[int]
+    period_start: Mapped[date]
+    period_end: Mapped[date]
+    issued: Mapped[date]
+    opening_balance: Mapped[Decimal] = mapped_column(Money)
+    closing_balance: Mapped[Decimal] = mapped_column(Money)
+    file_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    imported_at: Mapped[datetime] = mapped_column(Timestamp)
+
+
 class Transaction(Base):
     __tablename__ = "transaction"
     __table_args__ = (
@@ -86,6 +110,8 @@ class Transaction(Base):
     hash: Mapped[str] = mapped_column(String(64), unique=True)
     source: Mapped[str]
     imported_at: Mapped[datetime] = mapped_column(Timestamp)
+    statement_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("statement.id"), index=True)
+    """The account statement that contains this transaction, once one was imported."""
 
 
 class PendingTransaction(Base):
@@ -131,8 +157,20 @@ class FetchRun(Base):
     warning: Mapped[str | None]
 
 
+class FetchPeriod(Base):
+    """Days the bank delivered by fetches. Overlapping and adjacent periods are merged."""
+
+    __tablename__ = "fetch_period"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("account.id"), index=True)
+    period_start: Mapped[date]
+    period_end: Mapped[date]
+
+
 class CoverageGap(Base):
-    """A period without transactions because the bank no longer delivered it."""
+    """A period within the coverage of an account without any source: neither a fetch nor an
+    account statement. Derived from both after every fetch and import."""
 
     __tablename__ = "coverage_gap"
 

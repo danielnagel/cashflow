@@ -1,7 +1,8 @@
 # cashflow
 
 Personal web app that fetches bank transactions via FinTS, stores them in PostgreSQL and shows
-income, expenses and fixed costs.
+income, expenses and fixed costs. Older transactions, which the bank no longer delivers via FinTS,
+are imported from account statements (PDF with a text layer); the files themselves are not kept.
 
 - **Backend:** Python 3.13, FastAPI, SQLAlchemy, Alembic, [python-fints](https://github.com/raphaelm/python-fints)
 - **Frontend:** React, TypeScript, Vite, Tailwind CSS, TanStack Query, react-i18next

@@ -9,10 +9,17 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import ColumnElement, case, func, literal, or_, select
+from sqlalchemy import ColumnElement, case, func, literal, or_, select, tuple_
 from sqlalchemy.orm import Session
 
-from cashflow.models import Account, BalanceSnapshot, CoverageGap, PendingTransaction, Transaction
+from cashflow.models import (
+    Account,
+    BalanceSnapshot,
+    CoverageGap,
+    PendingTransaction,
+    Statement,
+    Transaction,
+)
 
 
 @dataclass(frozen=True, order=True)
@@ -81,7 +88,8 @@ class MonthSummary:
 def month_complete(
     month: Month, covered_from: date | None, covered_to: date | None, gaps: Sequence[CoverageGap]
 ) -> bool:
-    """A month is complete once it is over and every day of it was delivered by the bank."""
+    """A month is complete once it is over and every day of it is covered by a fetch or an
+    account statement."""
     if covered_from is None or covered_to is None:
         return False
     if covered_from > month.first_day or covered_to <= month.last_day:
@@ -195,6 +203,86 @@ class TransactionPage:
     total: int
 
 
+def _section(gaps: Sequence[CoverageGap]) -> ColumnElement[int]:
+    """Number of the section between gaps a transaction lies in, counted from the oldest."""
+    if not gaps:
+        return literal(0)
+    return sum((case((Transaction.booking_date > g.gap_to, 1), else_=0) for g in gaps), literal(0))
+
+
+def _anchored_offsets(
+    session: Session, account_id: uuid.UUID, gaps: Sequence[CoverageGap]
+) -> dict[int, Decimal]:
+    """Per section, what to add to the running sum of its transactions to get the balance.
+
+    The newest section is calculated back from the latest balance the bank reported, as it
+    includes bookings dated in the future. Older sections, cut off by a gap, use the closing
+    balance of their newest account statement or, without one, the newest balance from a fetch
+    within the section.
+    """
+    section = _section(gaps).label("section")
+    amounts = select(
+        Transaction.booking_date, Transaction.seq, Transaction.amount, Transaction.statement_id
+    ).where(Transaction.account_id == account_id)
+    total_of = dict(
+        session.execute(
+            select(section, func.sum(Transaction.amount))
+            .where(Transaction.account_id == account_id)
+            .group_by(section)
+        ).all()
+    )
+
+    def sum_until(index: int, until: ColumnElement[bool]) -> Decimal:
+        query = select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+            Transaction.account_id == account_id, _section(gaps) == index, until
+        )
+        return Decimal(session.scalar(query) or 0)
+
+    bounds = [None, *gaps, None]
+    offsets: dict[int, Decimal] = {}
+    for index in range(len(gaps) + 1):
+        after, before = bounds[index], bounds[index + 1]
+        newest = index == len(gaps)
+        snapshot = latest_balance(session, account_id) if newest else None
+        if snapshot is not None:
+            offsets[index] = snapshot.balance - Decimal(total_of.get(index, 0))
+            continue
+
+        statements = select(Statement).where(Statement.account_id == account_id)
+        snapshots = select(BalanceSnapshot).where(BalanceSnapshot.account_id == account_id)
+        if after is not None:
+            statements = statements.where(Statement.period_start > after.gap_to)
+            snapshots = snapshots.where(BalanceSnapshot.date > after.gap_to)
+        if before is not None:
+            statements = statements.where(Statement.period_end < before.gap_from)
+            snapshots = snapshots.where(BalanceSnapshot.date < before.gap_from)
+
+        statement = session.scalar(statements.order_by(Statement.period_end.desc()).limit(1))
+        if statement is not None:
+            last = session.execute(
+                amounts.where(Transaction.statement_id == statement.id)
+                .order_by(Transaction.booking_date.desc(), Transaction.seq.desc())
+                .limit(1)
+            ).first()
+            until = (
+                tuple_(Transaction.booking_date, Transaction.seq) <= (last.booking_date, last.seq)
+                if last is not None
+                else Transaction.booking_date <= statement.period_end
+            )
+            offsets[index] = statement.closing_balance - sum_until(index, until)
+            continue
+
+        reported = session.scalar(
+            snapshots.order_by(
+                BalanceSnapshot.date.desc(), BalanceSnapshot.fetched_at.desc()
+            ).limit(1)
+        )
+        if reported is not None:
+            until = Transaction.booking_date <= reported.date
+            offsets[index] = reported.balance - sum_until(index, until)
+    return offsets
+
+
 def transactions(
     session: Session,
     account_id: uuid.UUID,
@@ -204,14 +292,22 @@ def transactions(
     page: int,
     page_size: int,
 ) -> TransactionPage:
-    snapshot = latest_balance(session, account_id)
-    later = func.sum(Transaction.amount).over(
-        order_by=(Transaction.booking_date.desc(), Transaction.seq.desc()), rows=(None, -1)
+    gaps = gaps_of(session, account_id)
+    section = _section(gaps)
+    offsets = _anchored_offsets(session, account_id, gaps)
+    running = func.sum(Transaction.amount).over(
+        partition_by=section, order_by=(Transaction.booking_date, Transaction.seq)
     )
-    # Balance after a booking: the latest known balance minus everything booked after it.
+    # Balance after a booking: the running sum within its section, anchored to a balance the
+    # bank confirmed. Sections without such a balance have none.
     balance_after = (
-        literal(snapshot.balance) - func.coalesce(later, 0)
-        if snapshot is not None
+        running
+        + case(
+            {index: literal(offset, Transaction.amount.type) for index, offset in offsets.items()},
+            value=section,
+            else_=literal(None, Transaction.amount.type),
+        )
+        if offsets
         else literal(None, type_=Transaction.amount.type)
     )
     ledger = (

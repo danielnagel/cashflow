@@ -3,7 +3,8 @@ from decimal import Decimal
 
 import pytest
 
-from cashflow.ledger import Gap, balance_difference, detect_gap, fetch_due, fetch_start
+from cashflow.coverage import Period, gaps_between, merge
+from cashflow.ledger import balance_difference, fetch_due, fetch_start
 from cashflow.models import CoverageGap
 from cashflow.queries import Month, month_complete
 
@@ -25,16 +26,38 @@ def test_later_fetches_never_ask_for_more_than_the_bank_has() -> None:
     assert fetch_start(date(2026, 8, 1), TODAY) == date(2026, 8, 20)
 
 
-def test_no_gap_while_the_last_fetch_is_recent_enough() -> None:
-    assert detect_gap(None, date(2026, 8, 20)) is None
-    assert detect_gap(date(2026, 11, 10), date(2026, 10, 27)) is None
-    assert detect_gap(date(2026, 8, 19), date(2026, 8, 20)) is None
+def test_overlapping_and_adjacent_periods_merge_without_gaps() -> None:
+    fetched = Period(date(2026, 8, 20), date(2026, 11, 17))
+    overlapping = Period(date(2026, 11, 3), date(2026, 11, 20))
+    adjacent = Period(date(2026, 7, 1), date(2026, 8, 19))
+
+    merged = merge([fetched, overlapping, adjacent])
+
+    assert merged == [Period(date(2026, 7, 1), date(2026, 11, 20))]
+    assert gaps_between(merged) == []
 
 
 def test_gap_between_last_coverage_and_the_oldest_available_day() -> None:
     start = fetch_start(date(2026, 8, 1), TODAY)
 
-    assert detect_gap(date(2026, 8, 1), start) == Gap(date(2026, 8, 2), date(2026, 8, 19))
+    merged = merge([Period(date(2026, 5, 4), date(2026, 8, 1)), Period(start, TODAY)])
+
+    assert gaps_between(merged) == [Period(date(2026, 8, 2), date(2026, 8, 19))]
+
+
+def test_a_statement_closes_a_gap_and_a_missing_one_opens_another() -> None:
+    fetched = Period(date(2026, 8, 3), date(2026, 11, 17))
+    yearly_2024 = Period(date(2024, 1, 1), date(2024, 12, 31))
+    yearly_2025 = Period(date(2025, 1, 1), date(2025, 12, 31))
+    july = Period(date(2026, 7, 1), date(2026, 7, 31))
+
+    assert gaps_between(merge([yearly_2024, yearly_2025, fetched])) == [
+        Period(date(2026, 1, 1), date(2026, 8, 2))
+    ]
+    assert gaps_between(merge([yearly_2024, july, fetched])) == [
+        Period(date(2025, 1, 1), date(2026, 6, 30)),
+        Period(date(2026, 8, 1), date(2026, 8, 2)),
+    ]
 
 
 @pytest.mark.parametrize(

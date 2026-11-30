@@ -25,6 +25,7 @@
     "label": "Pages",
     "overview": "Overview",
     "transactions": "Transactions",
+    "import": "Import",
     "logout": "Log out"
   },
   "pin": {
@@ -61,7 +62,8 @@
     "lock": "Lock bank access",
     "unlock": "Unlock bank access",
     "fetchFailed": "Fetch failed",
-    "gap": "Transactions from {{from}} to {{to}} are missing. Please import the account statement."
+    "gap": "Transactions from {{from}} to {{to}} are missing.",
+    "gapAction": "Import the account statement"
   },
   "errors": {
     "pin_wrong": "The bank rejected the PIN. Please enter it again.",
@@ -112,5 +114,50 @@
     "page": "Page {{page}} of {{pages}}",
     "previousPage": "Previous",
     "nextPage": "Next"
+  },
+  "import": {
+    "title": "Import account statements",
+    "description": "Choose the PDF statements of your accounts, as many at once as you like. Each one is checked first; nothing is stored until you import. The files themselves are not kept.",
+    "files": "Account statements (PDF)",
+    "submit_one": "Import {{count}} statement",
+    "submit_other": "Import {{count}} statements",
+    "progress": {
+      "checking": "Checking {{done}} of {{total}} …",
+      "importing": "Importing …"
+    },
+    "results": "Checked statements",
+    "file": "File",
+    "account": "Account",
+    "period": "Period",
+    "number": "No.",
+    "count": "Transactions",
+    "balance": "Balance check",
+    "outcome": "Result",
+    "balanced": "balances",
+    "notBalanced": "does not balance",
+    "new": "Ready: {{new}} new, {{fetched}} already fetched, {{known}} already imported",
+    "imported": "Imported: {{new}} new, {{fetched}} already fetched, {{known}} already imported",
+    "alreadyImported": "Already imported",
+    "rejected": "Rejected: {{reason}}",
+    "failed": "Could not be checked. Please try again.",
+    "reason": {
+      "too_large": "the file is too large",
+      "unreadable": "not a readable PDF",
+      "unknown_layout": "not an account statement in a supported layout",
+      "not_balanced": "opening balance and transactions do not add up to the closing balance",
+      "outside_period": "contains transactions after the statement period",
+      "unknown_account": "the account is not known from the bank"
+    },
+    "showMatches": "Compare already fetched",
+    "hideMatches": "Hide comparison",
+    "matches": "Transactions already fetched",
+    "inStatement": "In the statement",
+    "fetched": "Fetched from the bank",
+    "stored": "Imported statements of {{account}}",
+    "noneStored": "No statements imported yet.",
+    "opening": "Opening balance",
+    "closing": "Closing balance",
+    "chainBroken": "Balance chain broken",
+    "chainBrokenHint": "The opening balance of a statement differs from the closing balance of the statement before it. Both are imported; please compare them with your bank."
   }
 }
