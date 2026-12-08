@@ -1,7 +1,8 @@
 """Endpoints that let E2E tests control the backend. Only registered in e2e mode."""
 
 import re
-from datetime import timedelta
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
@@ -9,11 +10,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
-from cashflow.auth import create_user
+from cashflow.auth import Clock, create_user
 from cashflow.fetching import today_in_berlin
 from cashflow.models import Account, AppUser, Base, FetchPeriod
 from cashflow.runtime import Runtime, RuntimeDep
-from cashflow.sources.fake import FakeScenario, statement_pdf
+from cashflow.sources.fake import FakeScenario, extra_booking, statement_pdf
 
 # Known credentials of the user the E2E tests log in with; the e2e stack is never public.
 TEST_USERNAME = "e2e"
@@ -21,6 +22,30 @@ TEST_PASSWORD = "e2e-password"  # noqa: S105
 TEST_TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"  # noqa: S105
 
 router = APIRouter()
+
+
+class AdjustableClock:
+    """The real clock, shifted by whole days, so tests can choose the day the backend and the
+    fake bank live on."""
+
+    def __init__(self, clock: Clock) -> None:
+        self._clock = clock
+        self.offset = timedelta()
+
+    def __call__(self) -> datetime:
+        return self._clock() + self.offset
+
+    def set_today(self, day: date | None) -> None:
+        self.offset = timedelta()
+        if day is not None:
+            self.offset = timedelta(days=(day - today_in_berlin(self._clock)).days)
+
+
+def _adjustable(runtime: Runtime) -> AdjustableClock:
+    clock = runtime.clock
+    if not isinstance(clock, AdjustableClock):
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="clock_not_adjustable")
+    return clock
 
 
 def ensure_test_user(runtime: Runtime) -> None:
@@ -46,10 +71,24 @@ class AgeRequest(BaseModel):
     days: int = Field(ge=1, le=1000)
 
 
+class ClockRequest(BaseModel):
+    today: date | None
+    """None goes back to the real day."""
+
+
+class BookingRequest(BaseModel):
+    booking_date: date
+    amount: Decimal = Field(max_digits=12, decimal_places=2)
+    name: str = Field(min_length=1, max_length=70)
+    purpose: str = Field(default="", max_length=140)
+
+
 @router.post("/reset", status_code=status.HTTP_204_NO_CONTENT)
 def reset(runtime: RuntimeDep) -> None:
     """Empties the database and forgets everything in memory, then recreates the test user."""
     runtime.reset()
+    if isinstance(runtime.clock, AdjustableClock):
+        runtime.clock.set_today(None)
     with runtime.engine.begin() as connection:
         for table in reversed(Base.metadata.sorted_tables):
             connection.execute(table.delete())
@@ -68,6 +107,20 @@ def bank_state(runtime: RuntimeDep) -> BankControlState:
     return BankControlState(
         scenario=control.scenario, days_ahead=control.days_ahead, logins=control.logins
     )
+
+
+@router.post("/bank/bookings", status_code=status.HTTP_204_NO_CONTENT)
+def add_booking(body: BookingRequest, runtime: RuntimeDep) -> None:
+    """Adds a booking to the checking account of the fake bank, delivered from its day on."""
+    runtime.fake_control.bookings.append(
+        extra_booking(body.booking_date, body.amount, body.name, body.purpose)
+    )
+
+
+@router.put("/clock", status_code=status.HTTP_204_NO_CONTENT)
+def set_clock(body: ClockRequest, runtime: RuntimeDep) -> None:
+    """Moves the day of the backend and the fake bank; the time of day stays real."""
+    _adjustable(runtime).set_today(body.today)
 
 
 @router.post("/age", status_code=status.HTTP_204_NO_CONTENT)

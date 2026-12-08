@@ -9,6 +9,8 @@ import {
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { FixvarBadge } from '@/components/FixvarBadge';
+import { FixvarDialog } from '@/components/FixvarDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -23,7 +25,7 @@ import {
 } from '@/components/ui/table';
 import type { SortField, Transaction } from '@/lib/api';
 import { useFormat } from '@/lib/format';
-import { useTransactions } from '@/lib/queries';
+import { useChangeFixvar, useTransactions } from '@/lib/queries';
 import { amountClass, cn } from '@/lib/utils';
 
 const PAGE_SIZE = 50;
@@ -41,6 +43,8 @@ export function TransactionsPage({ accountId }: { accountId: string }) {
   const [toDate, setToDate] = useState('');
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
+  const [editing, setEditing] = useState<Transaction | null>(null);
+  const change = useChangeFixvar();
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -87,6 +91,25 @@ export function TransactionsPage({ accountId }: { accountId: string }) {
         column.accessor('amount', {
           header: t('transactions.amount'),
           cell: (info) => format.amount(info.getValue()),
+        }),
+        column.accessor('fixvar', {
+          header: t('fixvar.label'),
+          enableSorting: false,
+          cell: (info) => {
+            const row = info.row.original;
+            return (
+              <button
+                type="button"
+                className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label={t('fixvar.change.open', { name: row.counterparty_name })}
+                onClick={() => {
+                  setEditing(row);
+                }}
+              >
+                <FixvarBadge fixvar={row.fixvar} status={row.fixvar_status} />
+              </button>
+            );
+          },
         }),
         column.accessor('balance_after', {
           header: t('transactions.balanceAfter'),
@@ -211,6 +234,7 @@ export function TransactionsPage({ accountId }: { accountId: string }) {
                 {format.amount(item.amount)}
               </TableCell>
               <TableCell />
+              <TableCell />
             </TableRow>
           ))}
           {table.getRowModel().rows.map((row) => (
@@ -230,13 +254,34 @@ export function TransactionsPage({ accountId }: { accountId: string }) {
           ))}
           {data?.items.length === 0 && pending.length === 0 && (
             <TableRow>
-              <TableCell colSpan={5} className="text-muted-foreground">
+              <TableCell colSpan={6} className="text-muted-foreground">
                 {t('transactions.empty')}
               </TableCell>
             </TableRow>
           )}
         </TableBody>
       </Table>
+
+      <FixvarDialog
+        key={editing?.id ?? 'none'}
+        transaction={editing}
+        pending={change.isPending}
+        onChange={(value, scope) => {
+          if (editing) {
+            change.mutate(
+              { id: editing.id, value, scope },
+              {
+                onSuccess: () => {
+                  setEditing(null);
+                },
+              },
+            );
+          }
+        }}
+        onClose={() => {
+          setEditing(null);
+        }}
+      />
 
       <div className="flex items-center justify-between text-sm">
         <span className="text-muted-foreground">

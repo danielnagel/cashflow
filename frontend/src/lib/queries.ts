@@ -1,6 +1,14 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  changeFixvar,
+  decide,
+  deleteRule,
   getAccounts,
+  getAllowance,
+  getReview,
+  getRules,
+  setBudgetAnchor,
+  updateRule,
   getBankStatus,
   getMe,
   getMonthlySummary,
@@ -12,6 +20,10 @@ import {
   selectAccount,
   startFetch,
   unlockBank,
+  type BudgetAnchor,
+  type Decision,
+  type Fixvar,
+  type Scope,
   type TransactionQuery,
 } from '@/lib/api';
 
@@ -24,6 +36,9 @@ export const keys = {
   summary: ['summary'] as const,
   transactions: ['transactions'] as const,
   statements: ['statements'] as const,
+  review: ['review'] as const,
+  rules: ['rules'] as const,
+  allowance: ['allowance'] as const,
 };
 
 export function useMe() {
@@ -122,4 +137,70 @@ export function useStartFetch() {
 
 export function useSelectAccount() {
   return useBankMutation((accountId: string) => selectAccount(accountId));
+}
+
+export function useReview(accountId: string) {
+  return useQuery({ queryKey: [...keys.review, accountId], queryFn: () => getReview(accountId) });
+}
+
+export function useRules(accountId: string) {
+  return useQuery({ queryKey: [...keys.rules, accountId], queryFn: () => getRules(accountId) });
+}
+
+export function useAllowance(accountId: string, day?: string) {
+  return useQuery({
+    queryKey: [...keys.allowance, accountId, day ?? 'today'],
+    queryFn: () => getAllowance(accountId, day),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Decisions about fixed and variable change review, rules, sums and the allowance alike. */
+function useClassificationMutation<T>(mutationFn: (value: T) => Promise<unknown>) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSettled: () =>
+      Promise.all(
+        [
+          keys.review,
+          keys.rules,
+          keys.transactions,
+          keys.summary,
+          keys.allowance,
+          keys.accounts,
+        ].map((queryKey) => client.invalidateQueries({ queryKey })),
+      ),
+  });
+}
+
+export function useDecide(accountId: string) {
+  return useClassificationMutation((input: { keys: string[]; decision: Decision }) =>
+    decide(accountId, input.keys, input.decision),
+  );
+}
+
+export function useChangeFixvar() {
+  return useClassificationMutation((input: { id: string; value: Fixvar; scope: Scope }) =>
+    changeFixvar(input.id, input.value, input.scope),
+  );
+}
+
+export function useUpdateRule() {
+  return useClassificationMutation(
+    (input: {
+      id: string;
+      value: Fixvar;
+      keyword: string | null;
+      scope: Exclude<Scope, 'single'>;
+    }) => updateRule(input.id, { value: input.value, keyword: input.keyword, scope: input.scope }),
+  );
+}
+
+export function useDeleteRule() {
+  return useClassificationMutation((id: string) => deleteRule(id));
+}
+
+export function useSetBudgetAnchor(accountId: string) {
+  return useClassificationMutation((anchor: BudgetAnchor) => setBudgetAnchor(accountId, anchor));
 }

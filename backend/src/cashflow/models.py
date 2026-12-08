@@ -47,6 +47,12 @@ class Account(Base):
     covered_from: Mapped[date | None]
     covered_to: Mapped[date | None]
     last_fetched_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    budget_anchor: Mapped[str] = mapped_column(default="none", server_default="none")
+    """What starts a budget month: none, salary or deposit (around the first of the month)."""
+
+    __table_args__ = (
+        CheckConstraint("budget_anchor IN ('none', 'salary', 'deposit')", name="budget_anchor"),
+    )
 
 
 class AppUser(Base):
@@ -83,10 +89,39 @@ class Statement(Base):
     imported_at: Mapped[datetime] = mapped_column(Timestamp)
 
 
+class Rule(Base):
+    """A decision of the user about a counterparty, applied to its future transactions.
+
+    Matches by creditor ID or IBAN where both sides have one, otherwise by name key, so a rule
+    from a fetched transaction also applies to imported ones without creditor ID."""
+
+    __tablename__ = "rule"
+    __table_args__ = (
+        CheckConstraint("type IN ('fixvar', 'label')", name="type"),
+        Index("ix_rule_account_id_type", "account_id", "type"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("account.id"))
+    type: Mapped[str]
+    value: Mapped[str]
+    match_creditor_id: Mapped[str | None]
+    match_iban: Mapped[str | None] = mapped_column(String(34))
+    match_name: Mapped[str]
+    match_purpose_keyword: Mapped[str | None]
+    created_from_transaction_id: Mapped[uuid.UUID | None]
+    created_at: Mapped[datetime] = mapped_column(Timestamp)
+
+
 class Transaction(Base):
     __tablename__ = "transaction"
     __table_args__ = (
         CheckConstraint("source IN ('fints', 'pdf', 'fake')", name="source"),
+        CheckConstraint("fixvar IN ('fixed', 'variable')", name="fixvar"),
+        CheckConstraint(
+            "fixvar_status IN ('uncategorized', 'suggested', 'confirmed')", name="fixvar_status"
+        ),
+        CheckConstraint("fixvar_confidence IN ('high', 'medium')", name="fixvar_confidence"),
         Index("ix_transaction_account_id_booking_date", "account_id", "booking_date"),
     )
 
@@ -112,6 +147,17 @@ class Transaction(Base):
     imported_at: Mapped[datetime] = mapped_column(Timestamp)
     statement_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("statement.id"), index=True)
     """The account statement that contains this transaction, once one was imported."""
+    fixvar: Mapped[str | None]
+    fixvar_status: Mapped[str] = mapped_column(
+        default="uncategorized", server_default="uncategorized"
+    )
+    fixvar_confidence: Mapped[str | None]
+    rule_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("rule.id", ondelete="SET NULL"), index=True
+    )
+    """The rule that decided fixvar."""
+    manual_override: Mapped[bool] = mapped_column(default=False, server_default="false")
+    """Decided for this transaction alone; no rule changes it."""
 
 
 class PendingTransaction(Base):

@@ -21,6 +21,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from cashflow import coverage
+from cashflow.classify import classify
 from cashflow.models import Account, Statement, Transaction
 from cashflow.normalize import CARD_PREFIX
 from cashflow.statement_pdf import ParsedBooking, ParsedStatement, UnreadableStatementError, parse
@@ -267,6 +268,7 @@ def store(session: Session, file_name: str, data: bytes, now: datetime) -> State
             insert(Transaction).values(new_rows).on_conflict_do_nothing(index_elements=["hash"])
         )
     coverage.refresh(session, account, now)
+    classify(session, account.id)
     return replace(result, status=ImportStatus.IMPORTED)
 
 

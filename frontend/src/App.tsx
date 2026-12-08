@@ -21,9 +21,12 @@ import {
   useUnlock,
 } from '@/lib/queries';
 import { cn } from '@/lib/utils';
+import { AllowancePage } from '@/pages/AllowancePage';
 import { ImportPage } from '@/pages/ImportPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { OverviewPage } from '@/pages/OverviewPage';
+import { ReviewPage } from '@/pages/ReviewPage';
+import { RulesPage } from '@/pages/RulesPage';
 import { TransactionsPage } from '@/pages/TransactionsPage';
 
 export function App() {
@@ -60,6 +63,9 @@ function useRefreshAfterFetch(fetching: boolean, accounts: AccountList | undefin
       previous.current = finished;
       void client.invalidateQueries({ queryKey: keys.summary });
       void client.invalidateQueries({ queryKey: keys.transactions });
+      void client.invalidateQueries({ queryKey: keys.review });
+      void client.invalidateQueries({ queryKey: keys.rules });
+      void client.invalidateQueries({ queryKey: keys.allowance });
     }
   }, [client, finished]);
 }
@@ -177,6 +183,21 @@ function Authenticated({ username }: { username: string }) {
             element={<TransactionsPage key={selected.id} accountId={selected.id} />}
           />
           <Route
+            path="/review"
+            element={<ReviewPage key={selected.id} accountId={selected.id} />}
+          />
+          <Route
+            path="/allowance"
+            element={
+              <AllowancePage
+                key={selected.id}
+                accountId={selected.id}
+                anchor={selected.budget_anchor}
+              />
+            }
+          />
+          <Route path="/rules" element={<RulesPage key={selected.id} accountId={selected.id} />} />
+          <Route
             path="/import"
             element={<ImportPage accountId={selected.id} accountName={selected.name} />}
           />
@@ -203,6 +224,27 @@ function Authenticated({ username }: { username: string }) {
             </NavLink>
             <NavLink to="/transactions" className={navClass}>
               {t('nav.transactions')}
+            </NavLink>
+            <NavLink
+              to="/review"
+              className={(state) => cn(navClass(state), 'inline-flex items-center gap-1.5')}
+            >
+              {t('nav.review')}
+              {selected.review_count > 0 && (
+                <span
+                  className="rounded-full bg-destructive px-1.5 text-xs leading-5 text-white tabular-nums"
+                  data-testid="review-count"
+                  aria-label={t('nav.reviewCount', { count: selected.review_count })}
+                >
+                  {selected.review_count}
+                </span>
+              )}
+            </NavLink>
+            <NavLink to="/allowance" className={navClass}>
+              {t('nav.allowance')}
+            </NavLink>
+            <NavLink to="/rules" className={navClass}>
+              {t('nav.rules')}
             </NavLink>
             <NavLink to="/import" className={navClass}>
               {t('nav.import')}

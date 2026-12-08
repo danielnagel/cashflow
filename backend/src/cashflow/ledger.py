@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from cashflow import coverage
 from cashflow.camt import CamtEntry, CamtError, CamtReport, parse
+from cashflow.classify import classify
 from cashflow.models import (
     Account,
     BalanceSnapshot,
@@ -198,6 +199,7 @@ def store_statement(
 
     coverage.add_fetch_period(session, account.id, start, today)
     coverage.refresh(session, account, now)
+    classify(session, account.id)
     account.last_fetched_at = now
 
     return FetchResult(new_count=new_count, skipped_count=len(rows) - new_count, warning=warning)

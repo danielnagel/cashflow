@@ -26,7 +26,11 @@
     "overview": "Overview",
     "transactions": "Transactions",
     "import": "Import",
-    "logout": "Log out"
+    "logout": "Log out",
+    "review": "Review",
+    "allowance": "Allowance",
+    "rules": "Rules",
+    "reviewCount": "{{count}} open"
   },
   "pin": {
     "title": "Unlock bank access",
@@ -86,7 +90,9 @@
     "detail": {
       "income": "Income {{month}}",
       "expense": "Expenses {{month}}",
-      "truncated": "Showing {{shown}} of {{total}} transactions."
+      "truncated": "Showing {{shown}} of {{total}} transactions.",
+      "pending_income": "Expected income {{month}}",
+      "pending_expense": "Expected expenses {{month}}"
     }
   },
   "chart": {
@@ -95,8 +101,12 @@
     "difference": "Difference",
     "bar": {
       "income": "Income {{month}}: {{amount}}",
-      "expense": "Expenses {{month}}: {{amount}}"
-    }
+      "expense": "Expenses {{month}}: {{amount}}",
+      "pending_income": "Expected income {{month}}: {{amount}}",
+      "pending_expense": "Expected expenses {{month}}: {{amount}}"
+    },
+    "pendingIncome": "Expected income",
+    "pendingExpense": "Expected expenses"
   },
   "transactions": {
     "date": "Date",
@@ -159,5 +169,101 @@
     "closing": "Closing balance",
     "chainBroken": "Balance chain broken",
     "chainBrokenHint": "The opening balance of a statement differs from the closing balance of the statement before it. Both are imported; please compare them with your bank."
+  },
+  "expected": {
+    "date": "Expected on",
+    "source": "Source",
+    "bank": "pending at the bank",
+    "lastMonth": "as last month",
+    "lastTime": "as last time"
+  },
+  "fixvar": {
+    "label": "Fixed/variable",
+    "fixed": "fixed",
+    "variable": "variable",
+    "uncategorized": "uncategorized",
+    "suggested": "{{value}}?",
+    "change": {
+      "open": "Change fixed/variable of {{name}}",
+      "title": "{{name}}: fixed or variable?",
+      "hasRule": "A rule decides this counterparty. Change it for this transaction only, or change the rule?",
+      "noRule": "Change it for this transaction only, or decide for the counterparty with a rule?",
+      "single": "Only this transaction",
+      "future": "Change the rule: future transactions only",
+      "all": "Change the rule: also past transactions",
+      "futureNew": "Rule for this counterparty: future transactions",
+      "allNew": "Rule for this counterparty: also past transactions"
+    }
+  },
+  "review": {
+    "title_one": "{{count}} transaction to review",
+    "title_other": "{{count}} transactions to review",
+    "acceptAll": "Accept all suggestions",
+    "done": "Everything is reviewed.",
+    "groups": "Counterparties to review",
+    "selection": "Selected counterparties",
+    "selectAll": "Select all",
+    "selected_one": "{{count}} selected",
+    "selected_other": "{{count}} selected",
+    "select": "Select {{name}}",
+    "count_one": "{{count}} transaction",
+    "count_other": "{{count}} transactions",
+    "suggestion": "Suggestion: {{value}} {{confidence}}",
+    "noSuggestion": "No suggestion",
+    "confidence": {
+      "high": "(high confidence)",
+      "medium": "(medium confidence)"
+    },
+    "decision": {
+      "accept": "Accept",
+      "fixed": "Fixed",
+      "variable": "Variable",
+      "none": "Leave uncategorized"
+    }
+  },
+  "rules": {
+    "title": "Rules",
+    "description": "A rule decides fixed or variable for the transactions of a counterparty, so they need no review. Deleting a rule keeps what it decided; the next transactions are reviewed again.",
+    "matches": "Matches",
+    "transactions": "Transactions",
+    "actions": "Actions",
+    "creditor": "creditor ID {{value}}",
+    "iban": "IBAN {{value}}",
+    "name": "name {{value}}",
+    "keyword": "purpose contains “{{value}}”",
+    "edit": "Edit",
+    "delete": "Delete",
+    "none": "No rules yet. They are created when you review transactions.",
+    "editTitle": "Rule for {{name}}",
+    "editDescription": "Change the rule for future transactions only, or also for the past ones it decided.",
+    "keywordLabel": "Only if the purpose contains (optional)"
+  },
+  "allowance": {
+    "anchor": "Budget month starts with",
+    "anchors": {
+      "none": "nothing (no allowance)",
+      "salary": "the salary",
+      "deposit": "a deposit around the 1st"
+    },
+    "noAnchor": "Choose what starts a budget month of this account to see its allowance.",
+    "noAnchorIncome": "No income that starts a budget month yet.",
+    "month": "Budget month {{start}} – {{end}}",
+    "monthEstimated": "Budget month {{start}} – {{end}} (expected)",
+    "previous": "Previous budget month",
+    "next": "Next budget month",
+    "available": "Available this month",
+    "availableHint": "fixed income {{income}} − fixed expenses {{expense}}",
+    "spent": "Spent so far",
+    "remaining": "Remaining",
+    "weekly": "Weekly allowance",
+    "spentThisWeek": "Spent this week",
+    "daysLeft_one": "{{count}} day left",
+    "daysLeft_other": "{{count}} days left",
+    "expected": "Still expected this budget month",
+    "nonMonthly": "Quarterly and yearly fixed costs",
+    "nonMonthlyHint": "Shown only; they are counted in the budget month they are due in.",
+    "every_one": "every month",
+    "every_other": "every {{count}} months",
+    "nextDue": "next on {{date}}"
   }
 }

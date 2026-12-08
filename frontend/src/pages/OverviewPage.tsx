@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MonthlyChart, type BarSelection } from '@/components/MonthlyChart';
 import { MonthTransactions } from '@/components/MonthTransactions';
+import { PendingItems } from '@/components/PendingItems';
 import { Button } from '@/components/ui/button';
 import { useFormat } from '@/lib/format';
 import { monthOf, monthWindow } from '@/lib/months';
@@ -62,7 +63,15 @@ export function OverviewPage({ accountId, today = new Date() }: Props) {
       ) : (
         <p className="text-sm text-muted-foreground">{t('common.loading')}</p>
       )}
-      {selection && <MonthTransactions accountId={accountId} selection={selection} />}
+      {selection?.pending ? (
+        <PendingItems
+          month={selection.month}
+          kind={selection.kind}
+          items={summary.data?.find((m) => m.month === selection.month)?.pending_items ?? []}
+        />
+      ) : (
+        selection && <MonthTransactions accountId={accountId} selection={selection} />
+      )}
     </div>
   );
 }

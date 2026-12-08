@@ -42,9 +42,28 @@ export type Account = {
   } | null;
   gaps: { start: string; end: string }[];
   balance: { amount: string; date: string } | null;
+  budget_anchor: BudgetAnchor;
+  /** Transactions still to be reviewed. */
+  review_count: number;
 };
 
 export type AccountList = { selected_id: string | null; accounts: Account[] };
+
+export type Fixvar = 'fixed' | 'variable';
+export type FixvarStatus = 'uncategorized' | 'suggested' | 'confirmed';
+export type Confidence = 'high' | 'medium';
+export type BudgetAnchor = 'none' | 'salary' | 'deposit';
+
+/** Still expected: announced by the bank, or fixed by rule and not booked yet. */
+export type ExpectedItem = {
+  date: string;
+  counterparty_name: string;
+  amount: string;
+  source: 'bank' | 'rule';
+  fixed: boolean;
+  rule_id: string | null;
+  interval: number | null;
+};
 
 export type MonthSummary = {
   month: string;
@@ -52,6 +71,11 @@ export type MonthSummary = {
   expense: string;
   diff: string;
   complete: boolean;
+  /** Only for the current month. */
+  pending_income?: string | null;
+  pending_expense?: string | null;
+  forecast?: string | null;
+  pending_items?: ExpectedItem[] | null;
 };
 
 export type Transaction = {
@@ -66,6 +90,67 @@ export type Transaction = {
   posting_text: string;
   card_payment: boolean;
   balance_after: string | null;
+  fixvar: Fixvar | null;
+  fixvar_status: FixvarStatus;
+  fixvar_confidence: Confidence | null;
+  rule_id: string | null;
+  manual_override: boolean;
+};
+
+/** single: this transaction only; future: the rule of its counterparty; all: also past ones. */
+export type Scope = 'single' | 'future' | 'all';
+
+export type ReviewItem = {
+  id: string;
+  booking_date: string;
+  amount: string;
+  counterparty_name: string;
+  purpose: string;
+  fixvar: Fixvar | null;
+  fixvar_status: FixvarStatus;
+  fixvar_confidence: Confidence | null;
+};
+
+export type ReviewGroup = {
+  key: string;
+  counterparty_name: string;
+  suggestion: Fixvar | null;
+  confidence: Confidence | null;
+  count: number;
+  items: ReviewItem[];
+};
+
+export type Review = { count: number; groups: ReviewGroup[] };
+export type Decision = 'accept' | 'fixed' | 'variable' | 'none';
+
+export type Rule = {
+  id: string;
+  value: Fixvar;
+  counterparty_name: string;
+  match_creditor_id: string | null;
+  match_iban: string | null;
+  match_name: string;
+  match_purpose_keyword: string | null;
+  transaction_count: number;
+  created_at: string;
+};
+
+export type Allowance = {
+  anchor: BudgetAnchor;
+  today: string;
+  start: string | null;
+  end: string | null;
+  end_estimated: boolean | null;
+  fixed_income: string | null;
+  fixed_expense: string | null;
+  available: string | null;
+  spent: string | null;
+  remaining: string | null;
+  days_left: number | null;
+  weekly: string | null;
+  spent_this_week: string | null;
+  expected: ExpectedItem[];
+  non_monthly: { counterparty_name: string; amount: string; interval: number; next_due: string }[];
 };
 
 export type PendingTransaction = {
@@ -300,4 +385,55 @@ export function importStatements(files: File[]): Promise<StatementResult[]> {
 export function getStatements(accountId: string): Promise<StoredStatement[]> {
   const params = new URLSearchParams({ account_id: accountId });
   return request(`/api/statements?${params.toString()}`);
+}
+
+export function changeFixvar(transactionId: string, value: Fixvar, scope: Scope): Promise<void> {
+  return request(`/api/transactions/${transactionId}/fixvar`, {
+    method: 'PUT',
+    body: JSON.stringify({ value, scope }),
+  });
+}
+
+export function getReview(accountId: string): Promise<Review> {
+  const params = new URLSearchParams({ account_id: accountId });
+  return request(`/api/review?${params.toString()}`);
+}
+
+export function decide(
+  accountId: string,
+  keys: string[],
+  decision: Decision,
+): Promise<{ decided: number }> {
+  return post('/api/review/decide', { account_id: accountId, keys, decision });
+}
+
+export function getRules(accountId: string): Promise<Rule[]> {
+  const params = new URLSearchParams({ account_id: accountId });
+  return request(`/api/rules?${params.toString()}`);
+}
+
+export function updateRule(
+  ruleId: string,
+  change: { value: Fixvar; keyword: string | null; scope: Exclude<Scope, 'single'> },
+): Promise<void> {
+  return request(`/api/rules/${ruleId}`, { method: 'PATCH', body: JSON.stringify(change) });
+}
+
+export function deleteRule(ruleId: string): Promise<void> {
+  return request(`/api/rules/${ruleId}`, { method: 'DELETE' });
+}
+
+export function getAllowance(accountId: string, day?: string): Promise<Allowance> {
+  const params = new URLSearchParams({ account_id: accountId });
+  if (day) {
+    params.set('day', day);
+  }
+  return request(`/api/allowance?${params.toString()}`);
+}
+
+export function setBudgetAnchor(accountId: string, anchor: BudgetAnchor): Promise<void> {
+  return request(`/api/accounts/${accountId}/budget-anchor`, {
+    method: 'PUT',
+    body: JSON.stringify({ anchor }),
+  });
 }

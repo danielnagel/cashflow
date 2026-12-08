@@ -108,3 +108,43 @@ export async function restartBackend(request: APIRequestContext) {
     .poll(async () => (await request.get('/api/health')).status(), { timeout: 30_000 })
     .toBe(200);
 }
+
+/** Whole days from today to the given day (`YYYY-MM-DD`). */
+function daysUntil(day: string): number {
+  const [year = 0, month = 1, date = 1] = day.split('-').map(Number);
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((Date.UTC(year, month - 1, date) - today) / 86_400_000);
+}
+
+/**
+ * Moves backend, fake bank and browser to the given day, then logs in, unlocks the bank and
+ * chooses the checking account. The time of day stays real.
+ */
+export async function setUpOn(page: Page, request: APIRequestContext, day: string) {
+  expect((await request.put('/api/_test/clock', { data: { today: day } })).status()).toBe(204);
+  const now = Date.now() + daysUntil(day) * 86_400_000;
+  await page.clock.setFixedTime(now);
+  await login(page, USER.password, totp(USER.totpSecret, now));
+  await unlock(page);
+  await accountButton(page, 'Girokonto').click();
+  await expectAllUpToDate(page);
+}
+
+export async function addBooking(
+  request: APIRequestContext,
+  booking: { booking_date: string; amount: string; name: string },
+) {
+  const response = await request.post('/api/_test/bank/bookings', { data: booking });
+  expect(response.status()).toBe(204);
+}
+
+export async function fetchNow(page: Page) {
+  await page.getByRole('button', { name: 'Fetch now' }).click();
+  await expectAllUpToDate(page);
+}
+
+/** The number in an English currency text such as `-€1,234.56`. */
+export function euros(text: string | null): number {
+  return Number((text ?? '').replace(/[€,\s]/g, ''));
+}

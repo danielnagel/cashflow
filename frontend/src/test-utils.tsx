@@ -59,6 +59,8 @@ export function account(overrides: Partial<Account> = {}): Account {
     last_run: null,
     gaps: [],
     balance: null,
+    budget_anchor: 'none',
+    review_count: 0,
     ...overrides,
   };
 }

@@ -7,7 +7,9 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from cashflow.allowance import Anchor
 from cashflow.api.auth import CurrentUser
+from cashflow.classify import review_count
 from cashflow.db import DbSession
 from cashflow.fetching import AccountState, AccountStatus, ErrorCode
 from cashflow.ledger import FetchWarning
@@ -52,6 +54,9 @@ class AccountOut(BaseModel):
     last_run: LastRun | None
     gaps: list[GapOut]
     balance: BalanceOut | None
+    budget_anchor: Anchor
+    review_count: int
+    """Transactions still to be reviewed."""
 
 
 class AccountList(BaseModel):
@@ -61,6 +66,10 @@ class AccountList(BaseModel):
 
 class SelectAccount(BaseModel):
     account_id: uuid.UUID
+
+
+class BudgetAnchorIn(BaseModel):
+    anchor: Anchor
 
 
 def supported_account(session: Session, account_id: uuid.UUID) -> Account:
@@ -101,6 +110,8 @@ def _account_out(session: Session, account: Account, fetch: AccountStatus) -> Ac
         last_run=_last_run(session, account.id),
         gaps=[GapOut(start=g.gap_from, end=g.gap_to) for g in gaps_of(session, account.id)],
         balance=BalanceOut(amount=snapshot.balance, date=snapshot.date) if snapshot else None,
+        budget_anchor=Anchor(account.budget_anchor),
+        review_count=review_count(session, account.id),
     )
 
 
@@ -128,3 +139,12 @@ def select_account(
     supported_account(session, body.account_id)
     runtime.bank.selected_account_id = body.account_id
     runtime.fetcher.start(only_if_due=True)
+
+
+@router.put("/accounts/{account_id}/budget-anchor", status_code=status.HTTP_204_NO_CONTENT)
+def set_budget_anchor(
+    account_id: uuid.UUID, body: BudgetAnchorIn, _: CurrentUser, session: DbSession
+) -> None:
+    """What starts a budget month of the account; "none" hides the allowance."""
+    with session.begin():
+        supported_account(session, account_id).budget_anchor = body.anchor.value

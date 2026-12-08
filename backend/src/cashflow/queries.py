@@ -195,6 +195,11 @@ class TransactionRow:
     posting_text: str
     card_payment: bool
     balance_after: Decimal | None
+    fixvar: str | None
+    fixvar_status: str
+    fixvar_confidence: str | None
+    rule_id: uuid.UUID | None
+    manual_override: bool
 
 
 @dataclass(frozen=True)
@@ -344,6 +349,11 @@ def transactions(
                 posting_text=row.posting_text,
                 card_payment=row.card_payment,
                 balance_after=row.balance_after,
+                fixvar=row.fixvar,
+                fixvar_status=row.fixvar_status,
+                fixvar_confidence=row.fixvar_confidence,
+                rule_id=row.rule_id,
+                manual_override=row.manual_override,
             )
             for row in rows
         ],

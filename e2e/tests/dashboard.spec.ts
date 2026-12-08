@@ -7,15 +7,26 @@ import {
   reset,
   setBank,
   setUp,
+  setUpOn,
 } from './helpers';
 
-test.beforeEach(async ({ request, page }) => {
+// A day whose month and previous month both start on a weekday: standing orders of the 1st
+// are booked on the 1st and not moved to the Friday before.
+const FIXED_DAY = '2026-10-15';
+const PREVIOUS = 'September 2026';
+
+test.beforeEach(async ({ request, page }, testInfo) => {
   await reset(request);
-  await setUp(page);
+  if (testInfo.tags.includes('@fixed-day')) {
+    await setUpOn(page, request, FIXED_DAY);
+  } else {
+    await setUp(page);
+  }
 });
 
-function bar(page: Page, kind: 'Income' | 'Expenses', monthOffset: number) {
-  return page.getByRole('button', { name: new RegExp(`^${kind} ${monthName(monthOffset)}: `) });
+function bar(page: Page, kind: 'Income' | 'Expenses', month: number | string) {
+  const name = typeof month === 'string' ? month : monthName(month);
+  return page.getByRole('button', { name: new RegExp(`^${kind} ${name}: `) });
 }
 
 test('paging through the months and back to today', async ({ page }) => {
@@ -35,30 +46,34 @@ test('paging through the months and back to today', async ({ page }) => {
   await expect(next).toBeDisabled();
 });
 
-test('clicking a bar lists its transactions', async ({ page }) => {
-  await bar(page, 'Expenses', -1).click();
-  const expenses = page.getByRole('region', { name: `Expenses ${monthName(-1)}` });
+test('clicking a bar lists its transactions', { tag: '@fixed-day' }, async ({ page }) => {
+  await bar(page, 'Expenses', PREVIOUS).click();
+  const expenses = page.getByRole('region', { name: `Expenses ${PREVIOUS}` });
   await expect(expenses.getByRole('row', { name: /Hausverwaltung Beispiel/ })).toContainText(
     '-€950.00',
   );
   await expect(expenses.getByRole('row', { name: /Muster Software GmbH/ })).toHaveCount(0);
 
-  await bar(page, 'Income', -1).click();
-  const income = page.getByRole('region', { name: `Income ${monthName(-1)}` });
+  await bar(page, 'Income', PREVIOUS).click();
+  const income = page.getByRole('region', { name: `Income ${PREVIOUS}` });
   await expect(income.getByRole('row', { name: /Muster Software GmbH/ })).toContainText(
     '€3,245.67',
   );
 });
 
-test('the account switcher shows the data of the other account', async ({ page }) => {
-  await expect(bar(page, 'Income', -1)).toHaveAccessibleName(/€3,245\.67/);
+test(
+  'the account switcher shows the data of the other account',
+  { tag: '@fixed-day' },
+  async ({ page }) => {
+    await expect(bar(page, 'Income', PREVIOUS)).toHaveAccessibleName(/€3,245\.67/);
 
-  await accountButton(page, 'Tagesgeld').click();
+    await accountButton(page, 'Tagesgeld').click();
 
-  await expect(accountButton(page, 'Tagesgeld')).toHaveAttribute('aria-pressed', 'true');
-  // 200.00 by standing order, plus interest in December.
-  await expect(bar(page, 'Income', -1)).toHaveAccessibleName(/: €2\d\d\.\d\d$/);
-});
+    await expect(accountButton(page, 'Tagesgeld')).toHaveAttribute('aria-pressed', 'true');
+    // 200.00 by standing order.
+    await expect(bar(page, 'Income', PREVIOUS)).toHaveAccessibleName(/: €2\d\d\.\d\d$/);
+  },
+);
 
 test('identical double bookings appear exactly twice', async ({ page }) => {
   await page.getByRole('link', { name: 'Transactions' }).click();

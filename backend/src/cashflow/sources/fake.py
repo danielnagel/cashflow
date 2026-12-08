@@ -1,8 +1,10 @@
 """Deterministic stand-in for the bank, used in development and in all automated tests.
 
 The generated ledger mimics a typical German checking account: salary at the end of the month,
-rent and savings by standing order, SEPA direct debits with creditor ID and mandate, Visa card
-payments and, every month, two identical bakery payments on the same day. The same ledger is
+rent and savings by standing order at the start and childcare at the end of the month (executed
+on the Friday before when the day falls on a weekend), SEPA direct debits with creditor ID and
+mandate (monthly, quarterly and yearly), Visa card payments and, every month, two identical
+bakery payments on the same day. The same ledger is
 available as account statements (PDF): monthly for the checking, yearly for the savings account.
 
 Every month is generated from its own seed, so a month looks the same no matter on which day the
@@ -12,7 +14,7 @@ turn into the identical booked entry once their day has come.
 
 import calendar
 import random
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
@@ -122,6 +124,26 @@ CARD_MERCHANTS = (
 BAKERY = "BAECKEREI KORN"
 
 
+YEARLY = _Subscription(
+    "Muster Versicherung AG",
+    "DE44ZZZ00000999888",
+    "MV-2024-117",
+    Decimal("389.40"),
+    15,
+    "Haftpflichtversicherung",
+)
+YEARLY_MONTH = 3
+QUARTERLY = _Subscription(
+    "Rundfunk Beitragsservice",
+    "DE77ZZZ00000555444",
+    "RB-889900",
+    Decimal("55.08"),
+    15,
+    "Rundfunkbeitrag",
+)
+QUARTERLY_MONTHS = (1, 4, 7, 10)
+
+
 class FakeScenario(StrEnum):
     OK = "ok"
     TAN_REQUIRED = "tan_required"
@@ -136,10 +158,37 @@ class FakeControl:
     days_ahead: int = 0
     """Shifts the bank's today into the future, e.g. to get pending entries booked."""
     logins: int = 0
+    bookings: list[Entry] = field(default_factory=list)
+    """Extra booked entries of the checking account, e.g. a purchase in a test."""
 
 
 def _day(year: int, month: int, day: int) -> date:
     return date(year, month, min(day, calendar.monthrange(year, month)[1]))
+
+
+def _workday_before(day: date) -> date:
+    """Banks execute standing orders due on a weekend on the Friday before."""
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    return day
+
+
+def extra_booking(booking_date: date, amount: Decimal, name: str, purpose: str) -> Entry:
+    """A booking for FakeControl.bookings: a card payment or, with an IBAN-less credit, a
+    transfer in."""
+    kind = DIRECT_DEBIT if amount < 0 else STANDING_ORDER_IN
+    code, domain, posting_text = kind
+    return Entry(
+        booking_date=booking_date,
+        value_date=booking_date,
+        amount=amount,
+        posting_text=posting_text,
+        proprietary_code=code,
+        domain=domain,
+        counterparty_name=name,
+        purpose=(purpose,),
+        reference=f"X{booking_date:%Y%m%d}{abs(amount):.2f}{name}"[:35],
+    )
 
 
 def _months(start: date, end: date) -> Iterator[tuple[int, int]]:
@@ -222,7 +271,7 @@ class _Month:
         )
 
     def generate(self, checking: _Ledger, savings: _Ledger) -> None:
-        rent_day = self.day(1)
+        rent_day = _workday_before(self.day(1))
         checking.entries.append(
             self.entry(
                 STANDING_ORDER_OUT,
@@ -262,8 +311,23 @@ class _Month:
             )
         )
 
+        checking.entries.append(
+            self.entry(
+                STANDING_ORDER_OUT,
+                _workday_before(self.day(31)),
+                Decimal("-180.00"),
+                "Kita Sonnenschein e.V.",
+                ("Elternbeitrag",),
+                iban="DE12500105170648489890",
+            )
+        )
+
         for subscription in SUBSCRIPTIONS:
             checking.entries.append(self.direct_debit(self.day(subscription.day), subscription))
+        if self.month == YEARLY_MONTH:
+            checking.entries.append(self.direct_debit(self.day(YEARLY.day), YEARLY))
+        if self.month in QUARTERLY_MONTHS:
+            checking.entries.append(self.direct_debit(self.day(QUARTERLY.day), QUARTERLY))
 
         for _ in range(self.random.randint(2, 4)):
             checking.entries.append(
@@ -311,20 +375,21 @@ class _Month:
             )
 
 
-def _ledgers(seed: int, until: date) -> dict[str, _Ledger]:
+def _ledgers(seed: int, until: date, extra: Sequence[Entry] = ()) -> dict[str, _Ledger]:
     checking = _Ledger(opening=Decimal("1500.00"))
     savings = _Ledger(opening=Decimal("5000.00"))
     for year, month in _months(EPOCH, until):
         _Month(seed, year, month).generate(checking, savings)
+    checking.entries.extend(extra)
     for ledger in (checking, savings):
         ledger.entries.sort(key=lambda e: e.booking_date)
     return {CHECKING.iban: checking, SAVINGS.iban: savings}
 
 
 class _FakeSession:
-    def __init__(self, seed: int, today: date) -> None:
+    def __init__(self, seed: int, today: date, extra: Sequence[Entry] = ()) -> None:
         self._today = today
-        self._ledgers = _ledgers(seed, today + timedelta(days=PENDING_DAYS))
+        self._ledgers = _ledgers(seed, today + timedelta(days=PENDING_DAYS), extra)
         self._created = datetime.combine(today, time(12))
 
     def accounts(self) -> list[BankAccount]:
@@ -402,7 +467,9 @@ class FakeSource:
         if self.control.scenario is FakeScenario.UNREACHABLE:
             raise BankUnreachableError
         today = self._today or datetime.now(ZoneInfo("Europe/Berlin")).date()
-        yield _FakeSession(self.seed, today + timedelta(days=self.control.days_ahead))
+        yield _FakeSession(
+            self.seed, today + timedelta(days=self.control.days_ahead), self.control.bookings
+        )
 
 
 STATEMENT_POSTING_TEXTS = {
@@ -456,7 +523,8 @@ def statement_pdf(
         raise KeyError(iban)
     start = date(year, month or 1, 1)
     end = _day(year, month or 12, 31)
-    ledger = _ledgers(seed, end)[iban]
+    # The next month may start with a standing order executed before its first.
+    ledger = _ledgers(seed, end + timedelta(days=PENDING_DAYS))[iban]
     opening = ledger.opening + sum(
         (e.amount for e in ledger.entries if e.booking_date < start), Decimal(0)
     )

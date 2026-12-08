@@ -73,16 +73,47 @@ def test_monthly_summary(api: TestClient, account: str) -> None:
         "/api/summary/monthly", params={"account_id": account, "from": "2026-09", "to": "2026-11"}
     )
 
+    past = {"pending_income": None, "pending_expense": None, "forecast": None}
     assert response.json() == [
-        {"month": "2026-09", "income": "0", "expense": "0", "diff": "0", "complete": False},
+        {
+            "month": "2026-09",
+            "income": "0",
+            "expense": "0",
+            "diff": "0",
+            "complete": False,
+            **past,
+            "pending_items": None,
+        },
         {
             "month": "2026-10",
             "income": "2125.00",
             "expense": "742.45",
             "diff": "1382.55",
             "complete": True,
+            **past,
+            "pending_items": None,
         },
-        {"month": "2026-11", "income": "0", "expense": "0", "diff": "0", "complete": False},
+        {
+            "month": "2026-11",
+            "income": "0",
+            "expense": "0",
+            "diff": "0",
+            "complete": False,
+            "pending_income": "0",
+            "pending_expense": "12.99",
+            "forecast": "-12.99",
+            "pending_items": [
+                {
+                    "date": "2026-11-05",
+                    "counterparty_name": "Streamingdienst Europe B.V.",
+                    "amount": "-12.99",
+                    "source": "bank",
+                    "fixed": False,
+                    "rule_id": None,
+                    "interval": None,
+                }
+            ],
+        },
     ]
 
 
