@@ -30,7 +30,8 @@
     "review": "Review",
     "allowance": "Allowance",
     "rules": "Rules",
-    "reviewCount": "{{count}} open"
+    "reviewCount": "{{count}} open",
+    "fixedCosts": "Fixed costs"
   },
   "pin": {
     "title": "Unlock bank access",
@@ -62,6 +63,7 @@
     "lastFetch": "Last fetch {{date}}: {{new}} new, {{skipped}} already known",
     "neverFetched": "Not fetched yet",
     "balance": "Balance {{amount}} on {{date}}",
+    "balanceAfterPending": "Balance {{amount}} on {{date}} after pending ({{booked}} booked, {{pending}} pending)",
     "fetchNow": "Fetch now",
     "lock": "Lock bank access",
     "unlock": "Unlock bank access",
@@ -252,7 +254,7 @@
     "previous": "Previous budget month",
     "next": "Next budget month",
     "available": "Available this month",
-    "availableHint": "fixed income {{income}} − fixed expenses {{expense}}",
+    "availableHint": "carried over {{carried}} + fixed income {{income}} − fixed expenses {{expense}}",
     "spent": "Spent so far",
     "remaining": "Remaining",
     "weekly": "Weekly allowance",
@@ -265,5 +267,23 @@
     "every_one": "every month",
     "every_other": "every {{count}} months",
     "nextDue": "next on {{date}}"
+  },
+  "fixedCosts": {
+    "title": "Fixed income and expenses",
+    "description": "All fixed income and expenses that currently apply, with the amount of their last booking. Quarterly and yearly ones count with their share per month. Counterparties that missed their due date by a whole interval are left out.",
+    "income": "Fixed income per month",
+    "expense": "Fixed expenses per month",
+    "difference": "Left per month",
+    "none": "No fixed income or expenses yet. Decide them on the Review page.",
+    "incomeList": "Fixed income",
+    "expenseList": "Fixed expenses",
+    "interval": "Booked",
+    "monthly": "Per month",
+    "lastBooking": "Last booked",
+    "nextDue": "Next due"
+  },
+  "direction": {
+    "in": "incoming",
+    "out": "outgoing"
   }
 }

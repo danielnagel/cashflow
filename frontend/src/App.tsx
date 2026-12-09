@@ -22,6 +22,7 @@ import {
 } from '@/lib/queries';
 import { cn } from '@/lib/utils';
 import { AllowancePage } from '@/pages/AllowancePage';
+import { FixedCostsPage } from '@/pages/FixedCostsPage';
 import { ImportPage } from '@/pages/ImportPage';
 import { LoginPage } from '@/pages/LoginPage';
 import { OverviewPage } from '@/pages/OverviewPage';
@@ -66,6 +67,7 @@ function useRefreshAfterFetch(fetching: boolean, accounts: AccountList | undefin
       void client.invalidateQueries({ queryKey: keys.review });
       void client.invalidateQueries({ queryKey: keys.rules });
       void client.invalidateQueries({ queryKey: keys.allowance });
+      void client.invalidateQueries({ queryKey: keys.fixedCosts });
     }
   }, [client, finished]);
 }
@@ -196,6 +198,10 @@ function Authenticated({ username }: { username: string }) {
               />
             }
           />
+          <Route
+            path="/fixed-costs"
+            element={<FixedCostsPage key={selected.id} accountId={selected.id} />}
+          />
           <Route path="/rules" element={<RulesPage key={selected.id} accountId={selected.id} />} />
           <Route
             path="/import"
@@ -242,6 +248,9 @@ function Authenticated({ username }: { username: string }) {
             </NavLink>
             <NavLink to="/allowance" className={navClass}>
               {t('nav.allowance')}
+            </NavLink>
+            <NavLink to="/fixed-costs" className={navClass}>
+              {t('nav.fixedCosts')}
             </NavLink>
             <NavLink to="/rules" className={navClass}>
               {t('nav.rules')}

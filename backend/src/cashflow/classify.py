@@ -10,6 +10,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
@@ -17,7 +18,15 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from cashflow.counterparty import Counterparty, same_name
-from cashflow.fixvar import Booking, Fixvar, Suggestion, group_keys, suggest
+from cashflow.fixvar import (
+    Booking,
+    Direction,
+    Fixvar,
+    Suggestion,
+    direction_of,
+    group_keys,
+    suggest,
+)
 from cashflow.models import CoverageGap, Rule, Transaction
 
 RULE_TYPE = "fixvar"
@@ -38,9 +47,14 @@ class Strength(StrEnum):
 STRENGTH_ORDER = {Strength.CREDITOR: 0, Strength.IBAN: 1, Strength.NAME: 2}
 
 
-def rule_match(rule: Rule, counterparty: Counterparty, purpose: str) -> Strength | None:
-    """How a rule matches a counterparty, or None. Creditor ID and IBAN decide where both sides
-    have one; the name only when they do not."""
+def rule_match(
+    rule: Rule, counterparty: Counterparty, purpose: str, amount: Decimal
+) -> Strength | None:
+    """How a rule matches a transaction, or None. A fixed rule matches its direction only, a
+    variable one also refunds in the other direction. Creditor ID and IBAN decide where both
+    sides have one; the name only when they do not."""
+    if rule.direction != direction_of(amount) and rule.value == Fixvar.FIXED:
+        return None
     keyword = rule.match_purpose_keyword
     if keyword and keyword.casefold() not in purpose.casefold():
         return None
@@ -51,15 +65,18 @@ def rule_match(rule: Rule, counterparty: Counterparty, purpose: str) -> Strength
     return Strength.NAME if same_name(rule.match_name, counterparty.name) else None
 
 
-def best_rule(rules: Iterable[Rule], counterparty: Counterparty, purpose: str) -> Rule | None:
-    """The most specific matching rule: with keyword before without, then by how it matches,
-    then the newest."""
-    best: tuple[tuple[int, int, float], Rule] | None = None
+def best_rule(
+    rules: Iterable[Rule], counterparty: Counterparty, purpose: str, amount: Decimal
+) -> Rule | None:
+    """The most specific matching rule: of the own direction before the other, with keyword
+    before without, then by how it matches, then the newest."""
+    best: tuple[tuple[int, int, int, float], Rule] | None = None
     for rule in rules:
-        strength = rule_match(rule, counterparty, purpose)
+        strength = rule_match(rule, counterparty, purpose, amount)
         if strength is None:
             continue
         rank = (
+            0 if rule.direction == direction_of(amount) else 1,
             0 if rule.match_purpose_keyword else 1,
             STRENGTH_ORDER[strength],
             -rule.created_at.timestamp(),
@@ -150,7 +167,7 @@ def classify(session: Session, account_id: uuid.UUID) -> None:
     for row in rows:
         if row.manual_override or row.fixvar_status == Status.CONFIRMED:
             continue
-        rule = best_rule(rules, counterparty_of(row), row.purpose)
+        rule = best_rule(rules, counterparty_of(row), row.purpose, row.amount)
         target: tuple[str | None, str, str | None, uuid.UUID | None]
         if rule is not None:
             target = (rule.value, Status.CONFIRMED.value, None, rule.id)
@@ -194,6 +211,7 @@ class ReviewItem:
 @dataclass(frozen=True)
 class ReviewGroup:
     key: str
+    direction: Direction
     counterparty_name: str
     suggestion: Fixvar | None
     confidence: str | None
@@ -201,20 +219,22 @@ class ReviewGroup:
 
 
 def review_groups(session: Session, account_id: uuid.UUID) -> list[ReviewGroup]:
-    """Transactions still to be reviewed, one group per counterparty, newest group first. The
+    """Transactions still to be reviewed, one group per counterparty and direction, newest group
+    first. The
     suggestion of a group is the one of its newest transaction."""
     rows = _rows(session, account_id)
     keys = group_keys(counterparty_of(r) for r in rows)
     grouped: defaultdict[str, list[Any]] = defaultdict(list)
     for row in rows:
         if not row.manual_override and row.fixvar_status != Status.CONFIRMED:
-            grouped[keys[counterparty_of(row)]].append(row)
+            grouped[f"{keys[counterparty_of(row)]}>{direction_of(row.amount)}"].append(row)
     groups = []
     for key, members in grouped.items():
         newest = members[-1]
         groups.append(
             ReviewGroup(
                 key=key,
+                direction=direction_of(newest.amount),
                 counterparty_name=newest.counterparty_name,
                 suggestion=Fixvar(newest.fixvar)
                 if newest.fixvar_status == Status.SUGGESTED and newest.fixvar
@@ -267,9 +287,11 @@ def _rule_for(
     """The rule for the counterparty of the transaction: an existing one with the same keys gets
     the new value, otherwise a new one is created."""
     counterparty = counterparty_of(row)
+    direction = direction_of(row.amount)
     for rule in fixvar_rules(session, account_id):
         if (
-            rule.match_purpose_keyword is None
+            rule.direction == direction
+            and rule.match_purpose_keyword is None
             and rule.match_creditor_id == counterparty.creditor_id
             and rule.match_iban == counterparty.iban
             and rule.match_name == counterparty.name
@@ -280,6 +302,7 @@ def _rule_for(
         account_id=account_id,
         type=RULE_TYPE,
         value=value.value,
+        direction=direction.value,
         match_creditor_id=counterparty.creditor_id,
         match_iban=counterparty.iban,
         match_name=counterparty.name,
@@ -344,13 +367,15 @@ class Scope(StrEnum):
 
 
 def _apply_to_past(session: Session, account_id: uuid.UUID, rule: Rule) -> None:
+    """Confirms the past transactions the rule decides: those it is the best rule for."""
     rows = _rows(session, account_id)
-    ids = [
-        r.id
-        for r in rows
-        if not r.manual_override
-        and (r.rule_id == rule.id or rule_match(rule, counterparty_of(r), r.purpose))
-    ]
+    rules = fixvar_rules(session, account_id)
+
+    def decides(r: Any) -> bool:
+        best = best_rule(rules, counterparty_of(r), r.purpose, r.amount)
+        return best is not None and best.id == rule.id
+
+    ids = [r.id for r in rows if not r.manual_override and (r.rule_id == rule.id or decides(r))]
     _confirm(session, ids, rule.value, rule_id=rule.id)
 
 
@@ -363,7 +388,7 @@ def change_transaction(
     else:
         rules = fixvar_rules(session, account_id)
         row = session.execute(select(*COLUMNS).where(Transaction.id == transaction.id)).one()
-        rule = best_rule(rules, counterparty_of(row), row.purpose)
+        rule = best_rule(rules, counterparty_of(row), row.purpose, row.amount)
         if rule is None:
             rule = _rule_for(session, account_id, row, value, now)
         rule.value = value.value

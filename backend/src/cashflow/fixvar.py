@@ -32,6 +32,15 @@ class Fixvar(StrEnum):
     VARIABLE = "variable"
 
 
+class Direction(StrEnum):
+    IN = "in"
+    OUT = "out"
+
+
+def direction_of(amount: Decimal) -> Direction:
+    return Direction.IN if amount > 0 else Direction.OUT
+
+
 class Confidence(StrEnum):
     HIGH = "high"
     MEDIUM = "medium"

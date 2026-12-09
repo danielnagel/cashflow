@@ -14,7 +14,7 @@ from cashflow.db import DbSession
 from cashflow.fetching import AccountState, AccountStatus, ErrorCode
 from cashflow.ledger import FetchWarning
 from cashflow.models import Account, FetchRun
-from cashflow.queries import gaps_of, latest_balance
+from cashflow.queries import gaps_of, latest_balance, pending_total
 from cashflow.runtime import Runtime, RuntimeDep
 
 router = APIRouter()
@@ -39,7 +39,12 @@ class GapOut(BaseModel):
 
 class BalanceOut(BaseModel):
     amount: Decimal
+    """As booked at the bank."""
     date: date
+    pending: Decimal
+    """Sum of the transactions the bank has noted but not booked yet."""
+    available: Decimal
+    """The booked balance less what is pending."""
 
 
 class AccountOut(BaseModel):
@@ -98,6 +103,15 @@ def _last_run(session: Session, account_id: uuid.UUID) -> LastRun | None:
 
 def _account_out(session: Session, account: Account, fetch: AccountStatus) -> AccountOut:
     snapshot = latest_balance(session, account.id)
+    balance = None
+    if snapshot is not None:
+        pending = pending_total(session, account.id)
+        balance = BalanceOut(
+            amount=snapshot.balance,
+            date=snapshot.date,
+            pending=pending,
+            available=snapshot.balance + pending,
+        )
     return AccountOut(
         id=account.id,
         iban=account.iban,
@@ -109,7 +123,7 @@ def _account_out(session: Session, account: Account, fetch: AccountStatus) -> Ac
         fetch=FetchState(state=fetch.state, error=fetch.error),
         last_run=_last_run(session, account.id),
         gaps=[GapOut(start=g.gap_from, end=g.gap_to) for g in gaps_of(session, account.id)],
-        balance=BalanceOut(amount=snapshot.balance, date=snapshot.date) if snapshot else None,
+        balance=balance,
         budget_anchor=Anchor(account.budget_anchor),
         review_count=review_count(session, account.id),
     )

@@ -8,6 +8,7 @@ import { ReviewPage } from './ReviewPage';
 function group(key: string, name: string, suggestion: ReviewGroup['suggestion'], count = 1) {
   return {
     key,
+    direction: 'out',
     counterparty_name: name,
     suggestion,
     confidence: suggestion === 'fixed' ? 'high' : null,
@@ -54,7 +55,7 @@ describe('ReviewPage', () => {
     render();
 
     const rent = await screen.findByRole('listitem', { name: 'Hausverwaltung Beispiel' });
-    expect(rent).toHaveTextContent('3 transactions');
+    expect(rent).toHaveTextContent('outgoing · 3 transactions');
     expect(rent).toHaveTextContent('Suggestion: fixed (high confidence)');
     const single = screen.getByRole('listitem', { name: 'Flohmarkt' });
     expect(single).toHaveTextContent('No suggestion');

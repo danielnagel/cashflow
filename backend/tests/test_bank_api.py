@@ -80,6 +80,15 @@ def test_choosing_an_account_fetches_it_first_and_then_the_others(
     assert checking["last_run"]["warning"] is None
     assert savings["last_run"]["new_count"] > 0
     assert checking["balance"]["date"] == "2026-11-17"
+    pending = fetched.get(
+        "/api/transactions", params={"account_id": checking["id"], "page_size": 1}
+    ).json()["pending"]
+    pending_sum = sum((Decimal(p["amount"]) for p in pending), Decimal(0))
+    assert pending_sum < 0
+    assert Decimal(checking["balance"]["pending"]) == pending_sum
+    assert Decimal(checking["balance"]["available"]) == (
+        Decimal(checking["balance"]["amount"]) + pending_sum
+    )
     assert checking["covered_from"] == "2026-08-20"
     assert checking["covered_to"] == "2026-11-17"
     assert checking["gaps"] == []

@@ -13,6 +13,7 @@ from cashflow.api import (
     allowance,
     auth,
     bank,
+    fixed_costs,
     health,
     ledger,
     review,
@@ -83,6 +84,7 @@ def create_app(settings: Settings | None = None, clock: Clock = utc_now) -> Fast
     app.include_router(review.router, prefix="/api")
     app.include_router(rules.router, prefix="/api")
     app.include_router(allowance.router, prefix="/api")
+    app.include_router(fixed_costs.router, prefix="/api")
     if settings.mode is Mode.E2E:
         app.include_router(testing.router, prefix="/api/_test")
     return app

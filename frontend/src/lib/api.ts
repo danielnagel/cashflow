@@ -41,7 +41,15 @@ export type Account = {
     warning: FetchWarning | null;
   } | null;
   gaps: { start: string; end: string }[];
-  balance: { amount: string; date: string } | null;
+  balance: {
+    /** As booked at the bank. */
+    amount: string;
+    date: string;
+    /** Sum of the transactions the bank has noted but not booked yet. */
+    pending: string;
+    /** The booked balance less what is pending. */
+    available: string;
+  } | null;
   budget_anchor: BudgetAnchor;
   /** Transactions still to be reviewed. */
   review_count: number;
@@ -111,8 +119,12 @@ export type ReviewItem = {
   fixvar_confidence: Confidence | null;
 };
 
+/** Incoming or outgoing: decisions and rules apply to one direction only. */
+export type Direction = 'in' | 'out';
+
 export type ReviewGroup = {
   key: string;
+  direction: Direction;
   counterparty_name: string;
   suggestion: Fixvar | null;
   confidence: Confidence | null;
@@ -126,6 +138,7 @@ export type Decision = 'accept' | 'fixed' | 'variable' | 'none';
 export type Rule = {
   id: string;
   value: Fixvar;
+  direction: Direction;
   counterparty_name: string;
   match_creditor_id: string | null;
   match_iban: string | null;
@@ -141,6 +154,7 @@ export type Allowance = {
   start: string | null;
   end: string | null;
   end_estimated: boolean | null;
+  carried_over: string | null;
   fixed_income: string | null;
   fixed_expense: string | null;
   available: string | null;
@@ -429,6 +443,32 @@ export function getAllowance(accountId: string, day?: string): Promise<Allowance
     params.set('day', day);
   }
   return request(`/api/allowance?${params.toString()}`);
+}
+
+export type FixedCost = {
+  rule_id: string;
+  counterparty_name: string;
+  /** Amount of the last booking. */
+  amount: string;
+  /** Months between two bookings. */
+  interval: number;
+  /** The share per month: the amount divided by the interval. */
+  monthly: string;
+  last_booking: string;
+  next_due: string;
+};
+
+/** The fixed income and expenses that currently apply, per month. */
+export type FixedCosts = {
+  income: string;
+  /** Positive. */
+  expense: string;
+  difference: string;
+  items: FixedCost[];
+};
+
+export function getFixedCosts(accountId: string): Promise<FixedCosts> {
+  return request(`/api/fixed-costs?${new URLSearchParams({ account_id: accountId }).toString()}`);
 }
 
 export function setBudgetAnchor(accountId: string, anchor: BudgetAnchor): Promise<void> {

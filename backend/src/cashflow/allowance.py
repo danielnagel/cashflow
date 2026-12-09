@@ -4,12 +4,14 @@ A budget month runs from one anchor income to the day before the next. The ancho
 account: the salary, or a deposit around the first of the month. Until the next anchor has
 arrived, the end of the budget month is estimated.
 
-    available = expected fixed income - expected fixed expenses
+    available = carried over + expected fixed income - expected fixed expenses
     remaining = available - variable spending so far
     weekly    = remaining / days left in the budget month * 7
 
-Fixed transactions count with their booked amount, or as expected if not booked yet. Everything
-not fixed counts as variable, refunds reduce the spending.
+The balance at the start of the budget month is carried over, so what remains is what is left
+on the account once everything expected has been booked. Fixed transactions count with their
+booked amount, or as expected if not booked yet. Everything not fixed counts as variable, refunds
+reduce the spending.
 """
 
 import uuid
@@ -23,11 +25,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from cashflow.classify import counterparty_of
-from cashflow.expected import ExpectedItem, ExpectedSource, Schedule, outstanding
+from cashflow.expected import ExpectedItem, ExpectedSource, Plan, outstanding
 from cashflow.expected import pending_entries as load_pending
 from cashflow.expected import schedules as load_schedules
 from cashflow.fixvar import SALARY_POSTING_TEXT, Fixvar, add_months, day_in, group_keys
-from cashflow.models import Account, CoverageGap, Rule, Transaction
+from cashflow.models import Account, CoverageGap, Transaction
+from cashflow.queries import balance_before
 
 DEFAULT_SALARY_DAY = 26
 SALARY_HISTORY_DAYS = 183
@@ -159,10 +162,12 @@ class Allowance:
     """Variable spending since Monday, or since the start of the budget month."""
     days_left: int
     expected: list[ExpectedItem]
+    carried_over: Decimal = Decimal(0)
+    """The balance at the start of the budget month."""
 
     @property
     def available(self) -> Decimal:
-        return self.fixed_income - self.fixed_expense
+        return self.carried_over + self.fixed_income - self.fixed_expense
 
     @property
     def remaining(self) -> Decimal:
@@ -176,7 +181,11 @@ class Allowance:
 
 
 def allowance(
-    month: BudgetMonth, today: date, booked: Sequence[Booked], expected: Sequence[ExpectedItem]
+    month: BudgetMonth,
+    today: date,
+    booked: Sequence[Booked],
+    expected: Sequence[ExpectedItem],
+    carried_over: Decimal = Decimal(0),
 ) -> Allowance:
     within = [b for b in booked if month.start <= b.date <= month.end]
     fixed = [b.amount for b in within if b.fixvar == Fixvar.FIXED]
@@ -199,6 +208,7 @@ def allowance(
         ),
         days_left=days_left,
         expected=list(expected),
+        carried_over=carried_over,
     )
 
 
@@ -210,12 +220,12 @@ class NonMonthly:
     next_due: date
 
 
-def non_monthly(plans: dict[uuid.UUID, tuple[Rule, Schedule]]) -> list[NonMonthly]:
-    """Fixed transactions due quarterly or yearly. Shown only, not set aside."""
+def non_monthly(plans: Sequence[Plan], today: date) -> list[NonMonthly]:
+    """Active fixed transactions due quarterly or yearly. Shown only, not set aside."""
     result = [
         NonMonthly(plan.last.counterparty_name, plan.last.amount, plan.interval, plan.next_due)
-        for rule, plan in plans.values()
-        if plan.interval > 1 and rule.value == Fixvar.FIXED
+        for rule, plan in plans
+        if plan.interval > 1 and rule.value == Fixvar.FIXED and plan.active(today)
     ]
     return sorted(result, key=lambda n: n.next_due)
 
@@ -278,7 +288,8 @@ def account_allowance(
     else:
         expected = []
     booked = [Booked(r.booking_date, r.amount, r.fixvar) for r in rows]
+    carried_over = balance_before(session, account.id, month.start) or Decimal(0)
     return AllowanceView(
-        allowance=allowance(month, today, booked, expected),
-        non_monthly=non_monthly(plans),
+        allowance=allowance(month, today, booked, expected, carried_over),
+        non_monthly=non_monthly(plans, today),
     )

@@ -298,10 +298,17 @@ def test_allowance_of_the_salary_month(fetched: TestClient) -> None:
     assert result["start"] == salary["booking_date"]
     assert result["end_estimated"] is True
     assert result["end"] < "2026-11-30"
-    assert Decimal(result["available"]) == Decimal(result["fixed_income"]) - Decimal(
-        result["fixed_expense"]
-    )
+    assert Decimal(result["available"]) == Decimal(result["carried_over"]) + Decimal(
+        result["fixed_income"]
+    ) - Decimal(result["fixed_expense"])
     assert Decimal(result["remaining"]) == Decimal(result["available"]) - Decimal(result["spent"])
+    # What remains is what is left on the account once everything expected in the budget month,
+    # pending at the bank or planned by a rule, has been booked.
+    balance = next(a for a in accounts(fetched)["accounts"] if a["iban"] == CHECKING.iban)[
+        "balance"
+    ]
+    expected = sum((Decimal(e["amount"]) for e in result["expected"]), Decimal(0))
+    assert Decimal(result["remaining"]) == Decimal(balance["amount"]) + expected
     days_left = (date.fromisoformat(result["end"]) - date(2026, 11, 17)).days + 1
     assert result["days_left"] == days_left
     assert Decimal(result["weekly"]) == (Decimal(result["remaining"]) / days_left * 7).quantize(
@@ -342,6 +349,31 @@ def test_variable_spending_lowers_the_allowance_a_planned_fixed_one_does_not(
     assert "Mobilfunk Muster GmbH" not in [e["counterparty_name"] for e in after_fixed["expected"]]
 
 
+def test_a_fixed_rule_does_not_decide_the_other_direction(
+    user: TestClient, clock: FrozenClock
+) -> None:
+    clock.now = datetime(2026, 11, 3, 9, 0, tzinfo=UTC)
+    unlock(user)
+    select(user, CHECKING.iban)
+    decide(user, "accept")
+    decide(user, "none")
+    assert review(user)["count"] == 0
+
+    bookings = runtime_of(user).fake_control.bookings
+    bookings.append(extra_booking(date(2026, 11, 3), Decimal("90.00"), CHILDCARE, "Erstattung"))
+    bookings.append(extra_booking(date(2026, 11, 3), Decimal("12.50"), "REWE MARKT GMBH", "Pfand"))
+    fetch_days_ahead(user, 0)
+
+    # The fixed rule of the childcare is for outgoing only; the variable one of the supermarket
+    # also covers its refund.
+    groups = review(user)["groups"]
+    assert [(g["counterparty_name"], g["direction"], g["count"]) for g in groups] == [
+        (CHILDCARE, "in", 1)
+    ]
+    assert rule_of(user, CHILDCARE)["direction"] == "out"
+    assert transactions_of(user, "Pfand")[0]["fixvar"] == "variable"
+
+
 def test_household_account_starts_its_month_with_the_deposit(fetched: TestClient) -> None:
     set_anchor(fetched, "deposit", SAVINGS.iban)
 
@@ -353,8 +385,48 @@ def test_household_account_starts_its_month_with_the_deposit(fetched: TestClient
     assert (previous["start"], previous["end"]) == ("2026-10-01", "2026-10-29")
     assert previous["weekly"] is None
     # The deposit of 30 October belongs to the new month only.
-    assert (previous["fixed_income"], previous["remaining"]) == ("200.00", "200.00")
-    assert current["fixed_income"] == "200.00"
+    assert previous["fixed_income"] == current["fixed_income"] == "200.00"
+    assert Decimal(previous["remaining"]) == Decimal(previous["carried_over"]) + 200
+    # What remained of a past budget month is carried over into the next.
+    assert current["carried_over"] == previous["remaining"]
+
+
+def fixed_costs(client: TestClient) -> dict[str, Any]:
+    response = client.get("/api/fixed-costs", params={"account_id": checking_id(client)})
+    assert response.status_code == 200, response.text
+    result: dict[str, Any] = response.json()
+    return result
+
+
+def test_fixed_costs_need_decided_rules(fetched: TestClient) -> None:
+    assert fixed_costs(fetched) == {
+        "income": "0",
+        "expense": "0",
+        "difference": "0",
+        "items": [],
+    }
+
+
+def test_fixed_costs_list_the_fixed_rules_per_month(fetched: TestClient) -> None:
+    decide(fetched, "accept")
+
+    costs = fixed_costs(fetched)
+
+    names = [i["counterparty_name"] for i in costs["items"]]
+    assert names[0] == SALARY
+    assert {RENT, CHILDCARE} <= set(names)
+    assert "REWE MARKT GMBH" not in names
+    rent = next(i for i in costs["items"] if i["counterparty_name"] == RENT)
+    assert (rent["amount"], rent["monthly"], rent["interval"], rent["next_due"]) == (
+        "-950.00",
+        "-950.00",
+        1,
+        "2026-12-01",
+    )
+    assert costs["income"] == "3245.67"
+    expense = -sum(Decimal(i["monthly"]) for i in costs["items"] if Decimal(i["monthly"]) < 0)
+    assert Decimal(costs["expense"]) == expense
+    assert Decimal(costs["difference"]) == Decimal("3245.67") - expense
 
 
 def test_endpoints_need_a_login(api: TestClient) -> None:
@@ -362,4 +434,5 @@ def test_endpoints_need_a_login(api: TestClient) -> None:
     assert api.get("/api/review", params={"account_id": some_id}).status_code == 401
     assert api.get("/api/rules", params={"account_id": some_id}).status_code == 401
     assert api.get("/api/allowance", params={"account_id": some_id}).status_code == 401
+    assert api.get("/api/fixed-costs", params={"account_id": some_id}).status_code == 401
     assert api.delete(f"/api/rules/{some_id}").status_code == 401

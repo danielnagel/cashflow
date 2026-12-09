@@ -165,3 +165,15 @@ def test_past_budget_month_has_no_weekly_allowance() -> None:
     assert result.days_left == 0
     assert result.weekly is None
     assert result.remaining == Decimal(3000)
+
+
+def test_the_balance_at_the_start_is_carried_over() -> None:
+    month = BudgetMonth(d("2026-10-28"), d("2026-11-26"), end_estimated=True)
+    history = [booked("2026-10-28", "3000.00", "fixed"), booked("2026-11-02", "-60", "variable")]
+
+    fresh = allowance(month, d("2026-11-12"), history, [])
+    overdrawn = allowance(month, d("2026-11-12"), history, [], carried_over=Decimal("-120.50"))
+
+    assert overdrawn.carried_over == Decimal("-120.50")
+    assert overdrawn.available == fresh.available - Decimal("120.50")
+    assert overdrawn.remaining == Decimal("2819.50")

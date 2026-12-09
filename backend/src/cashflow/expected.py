@@ -2,7 +2,9 @@
 transactions by rule that are due but not booked yet.
 
 A rule is due on the usual day of its counterparty, in the month that follows its last booking
-by the interval of the rule (monthly, quarterly, yearly). A booking a few days early or late
+by the interval of the rule (monthly, quarterly, yearly). One counterparty can have several
+schedules, e.g. two standing orders with different amounts; a changed amount replaces the old
+schedule. A booking a few days early or late
 still counts for the month it was due in. A due date whose month passed without booking is
 dropped: the counterparty has probably stopped.
 """
@@ -20,7 +22,15 @@ from sqlalchemy.orm import Session
 
 from cashflow.classify import best_rule, fixvar_rules
 from cashflow.counterparty import Counterparty
-from cashflow.fixvar import INTERVALS, Fixvar, day_in, month_index
+from cashflow.fixvar import (
+    DAY_TOLERANCE,
+    INTERVALS,
+    Fixvar,
+    amount_fits,
+    day_fits,
+    day_in,
+    month_index,
+)
 from cashflow.models import PendingTransaction, Rule, Transaction
 
 USUAL_DAY_HISTORY = 6
@@ -69,6 +79,15 @@ class Schedule:
     def next_due(self) -> date:
         return _due_in(self.day, self.last_due_month + self.interval)
 
+    @property
+    def ends(self) -> date:
+        """The last day it is active: one whole interval after a missed due date the counterparty
+        has stopped."""
+        return _due_in(self.day, self.last_due_month + 2 * self.interval)
+
+    def active(self, today: date) -> bool:
+        return today <= self.ends
+
 
 def _due_in(day: int, month: int) -> date:
     """The given day in the month with the given month index."""
@@ -95,6 +114,54 @@ def schedule(occurrences: Sequence[Occurrence]) -> Schedule | None:
         key=lambda candidate: sum(_distance(candidate, d) for d in recent),
     )
     return Schedule(interval, day, last, _nearest_due_month(day, last.date))
+
+
+Plan = tuple[Rule, Schedule]
+"""A schedule of a rule. A rule can have several."""
+
+
+def _series(occurrences: Sequence[Occurrence]) -> list[list[Occurrence]]:
+    """Bookings split by amount: each joins the series whose last amount it fits best."""
+    series: list[list[Occurrence]] = []
+    for occurrence in occurrences:
+        fitting = [s for s in series if amount_fits(occurrence.amount, s[-1].amount)]
+        if fitting:
+            min(fitting, key=lambda s: abs(s[-1].amount - occurrence.amount)).append(occurrence)
+        else:
+            series.append([occurrence])
+    return series
+
+
+def _regular(series: Sequence[Occurrence]) -> bool:
+    """Whether the last two bookings lie one interval apart, give or take a few days."""
+    if len(series) < 2:
+        return True
+    previous, last = series[-2].date, series[-1].date
+    return any(day_fits(last, previous, interval) for interval in INTERVALS)
+
+
+def series_schedules(occurrences: Sequence[Occurrence]) -> list[Schedule]:
+    """The schedules of one counterparty from its bookings, oldest first.
+
+    Only series whose last two bookings lie one interval apart count. A series whose first
+    booking falls on the missed due date of an older series replaces it (a
+    changed amount). A single booking is a schedule of its own only if it replaces another one
+    or is all there is, otherwise it is a one-off.
+    """
+    found = [(s[0].date, len(s), schedule(s)) for s in _series(occurrences) if _regular(s)]
+    plans = [(first, count, plan) for first, count, plan in found if plan is not None]
+    replaced: set[int] = set()
+    replacing: set[int] = set()
+    for i, (_, _, old) in enumerate(plans):
+        for j, (first, _, _) in enumerate(plans):
+            if first > old.last.date and abs((first - old.next_due).days) <= DAY_TOLERANCE:
+                replaced.add(i)
+                replacing.add(j)
+    return [
+        plan
+        for i, (_, count, plan) in enumerate(plans)
+        if i not in replaced and (count > 1 or len(plans) == 1 or i in replacing)
+    ]
 
 
 def _nearest_due_month(day: int, booked: date) -> int:
@@ -124,7 +191,7 @@ class PendingEntry:
 
 
 def outstanding(
-    schedules: dict[uuid.UUID, tuple[Rule, Schedule]],
+    schedules: Sequence[Plan],
     pending: Sequence[PendingEntry],
     start: date,
     end: date,
@@ -143,17 +210,26 @@ def outstanding(
         for p in pending
         if start <= p.date <= end
     ]
-    pending_by_rule: defaultdict[uuid.UUID, list[date]] = defaultdict(list)
+    # A pending transaction stands for the schedule of its rule due nearby with the closest amount.
+    covered: set[int] = set()
     for p in pending:
-        if p.rule is not None:
-            pending_by_rule[p.rule.id].append(p.date)
-    for rule_id, (rule, plan) in schedules.items():
-        if rule.value != Fixvar.FIXED:
+        rule_of_p = p.rule
+        if rule_of_p is None:
+            continue
+        candidates = [
+            i
+            for i, (rule, plan) in enumerate(schedules)
+            if rule.id == rule_of_p.id
+            and i not in covered
+            and abs((p.date - plan.next_due).days) <= PENDING_MATCH_DAYS
+        ]
+        if candidates:
+            covered.add(min(candidates, key=lambda i: abs(schedules[i][1].last.amount - p.amount)))
+    for i, (rule, plan) in enumerate(schedules):
+        if rule.value != Fixvar.FIXED or i in covered:
             continue
         due = due_in_period(plan, start, end)
         if due is None:
-            continue
-        if any(abs((d - due).days) <= PENDING_MATCH_DAYS for d in pending_by_rule[rule_id]):
             continue
         items.append(
             ExpectedItem(
@@ -162,7 +238,7 @@ def outstanding(
                 amount=plan.last.amount,
                 source=ExpectedSource.RULE,
                 fixed=True,
-                rule_id=rule_id,
+                rule_id=rule.id,
                 interval=plan.interval,
             )
         )
@@ -170,11 +246,11 @@ def outstanding(
     return items
 
 
-def schedules(session: Session, account_id: uuid.UUID) -> dict[uuid.UUID, tuple[Rule, Schedule]]:
-    """The schedule of every rule of the account, from the bookings it confirmed."""
+def schedules(session: Session, account_id: uuid.UUID) -> list[Plan]:
+    """The schedules of every rule of the account, from the bookings it confirmed."""
     rules = {r.id: r for r in fixvar_rules(session, account_id)}
     if not rules:
-        return {}
+        return []
     rows = session.execute(
         select(
             Transaction.rule_id,
@@ -189,12 +265,11 @@ def schedules(session: Session, account_id: uuid.UUID) -> dict[uuid.UUID, tuple[
     for rule_id, booking_date, amount, name in rows:
         if rule_id is not None:
             occurrences[rule_id].append(Occurrence(booking_date, amount, name))
-    result = {}
-    for rule_id, found in occurrences.items():
-        plan = schedule(found)
-        if plan is not None:
-            result[rule_id] = (rules[rule_id], plan)
-    return result
+    return [
+        (rules[rule_id], plan)
+        for rule_id, found in occurrences.items()
+        for plan in series_schedules(found)
+    ]
 
 
 def pending_entries(session: Session, account_id: uuid.UUID) -> list[PendingEntry]:
@@ -210,7 +285,10 @@ def pending_entries(session: Session, account_id: uuid.UUID) -> list[PendingEntr
             p.amount,
             p.counterparty_name,
             best_rule(
-                rules, Counterparty.of(p.creditor_id, None, None, p.counterparty_name), p.purpose
+                rules,
+                Counterparty.of(p.creditor_id, None, None, p.counterparty_name),
+                p.purpose,
+                p.amount,
             ),
         )
         for p in rows

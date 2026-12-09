@@ -51,5 +51,22 @@ test('a deposit before the first starts the budget month of the household accoun
   await expect(month).toHaveText('Budget month Oct 30, 2026 – Nov 30, 2026 (expected)');
   await page.getByRole('button', { name: 'Previous budget month' }).click();
   await expect(month).toHaveText('Budget month Oct 1, 2026 – Oct 29, 2026');
-  await expect.poll(() => remaining(page)).toBe(200);
+  // The balance at the start of the budget month is carried over.
+  const hint = page.getByTestId('allowance-available');
+  await expect(hint).toContainText(/carried over €[\d,.]+ \+ fixed income €200\.00/);
+  const carried = euros(
+    /carried over (€[\d,.]+)/.exec((await hint.textContent()) ?? '')?.[1] ?? null,
+  );
+  await expect.poll(() => remaining(page)).toBeCloseTo(carried + 200, 2);
+});
+
+test('the balance shows what is left once the pending transactions are booked', async ({
+  page,
+}) => {
+  await expect(page.getByTestId('balance')).toHaveText(
+    /^Balance €[\d,.]+ on Nov 3, 2026 after pending \(€[\d,.]+ booked, -€[\d,.]+ pending\)$/,
+  );
+  const text = (await page.getByTestId('balance').textContent()) ?? '';
+  const [available, booked, pending] = [...text.matchAll(/-?€[\d,.]+/g)].map((m) => euros(m[0]));
+  expect(available).toBeCloseTo((booked ?? 0) + (pending ?? 0), 2);
 });

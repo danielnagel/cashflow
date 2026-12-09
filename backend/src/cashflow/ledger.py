@@ -176,6 +176,13 @@ def store_statement(
             )
         )
 
+    # A second fetch at the same moment replaces the balance of the first, so the latest stays
+    # unambiguous.
+    session.execute(
+        delete(BalanceSnapshot).where(
+            BalanceSnapshot.account_id == account.id, BalanceSnapshot.fetched_at == now
+        )
+    )
     session.add(
         BalanceSnapshot(
             account_id=account.id, date=balance.date, balance=balance.amount, fetched_at=now

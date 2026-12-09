@@ -98,6 +98,7 @@ class Rule(Base):
     __tablename__ = "rule"
     __table_args__ = (
         CheckConstraint("type IN ('fixvar', 'label')", name="type"),
+        CheckConstraint("direction IN ('in', 'out')", name="direction"),
         Index("ix_rule_account_id_type", "account_id", "type"),
     )
 
@@ -105,6 +106,9 @@ class Rule(Base):
     account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("account.id"))
     type: Mapped[str]
     value: Mapped[str]
+    direction: Mapped[str]
+    """Incoming or outgoing. A fixed rule applies to its direction only, a variable one also to
+    refunds in the other direction."""
     match_creditor_id: Mapped[str | None]
     match_iban: Mapped[str | None] = mapped_column(String(34))
     match_name: Mapped[str]

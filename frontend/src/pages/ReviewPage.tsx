@@ -153,7 +153,7 @@ function GroupRow({ group, checked, busy, onCheck, onDecide }: RowProps) {
           {group.counterparty_name}
         </button>
         <span className="text-sm text-muted-foreground">
-          {t('review.count', { count: group.count })}
+          {t(`direction.${group.direction}`)} · {t('review.count', { count: group.count })}
         </span>
         <span className="mr-auto text-sm" data-testid="suggestion">
           {group.suggestion

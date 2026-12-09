@@ -10,7 +10,7 @@ from cashflow.api.accounts import supported_account
 from cashflow.api.auth import CurrentUser
 from cashflow.classify import RULE_TYPE, Scope, change_rule, delete_rule, fixvar_rules
 from cashflow.db import DbSession
-from cashflow.fixvar import Fixvar
+from cashflow.fixvar import Direction, Fixvar
 from cashflow.models import Rule, Transaction
 
 router = APIRouter()
@@ -19,6 +19,7 @@ router = APIRouter()
 class RuleOut(BaseModel):
     id: uuid.UUID
     value: Fixvar
+    direction: Direction
     counterparty_name: str
     """Name of the newest transaction the rule decided, or its name key."""
     match_creditor_id: str | None
@@ -65,6 +66,7 @@ def list_rules(account_id: uuid.UUID, _: CurrentUser, session: DbSession) -> lis
         RuleOut(
             id=r.id,
             value=Fixvar(r.value),
+            direction=Direction(r.direction),
             counterparty_name=names.get(r.id, r.match_name),
             match_creditor_id=r.match_creditor_id,
             match_iban=r.match_iban,

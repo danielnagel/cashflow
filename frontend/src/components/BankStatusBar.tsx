@@ -43,11 +43,18 @@ export function BankStatusBar({ status, account, busy, onFetch, onLock, onUnlock
               : t('bank.neverFetched')}
         </span>
         {account.balance && (
-          <span className="text-muted-foreground">
-            {t('bank.balance', {
-              amount: format.amount(account.balance.amount),
-              date: format.date(account.balance.date),
-            })}
+          <span className="text-muted-foreground" data-testid="balance">
+            {Number(account.balance.pending) === 0
+              ? t('bank.balance', {
+                  amount: format.amount(account.balance.available),
+                  date: format.date(account.balance.date),
+                })
+              : t('bank.balanceAfterPending', {
+                  amount: format.amount(account.balance.available),
+                  date: format.date(account.balance.date),
+                  booked: format.amount(account.balance.amount),
+                  pending: format.amount(account.balance.pending),
+                })}
           </span>
         )}
         <span className="ml-auto flex gap-2">

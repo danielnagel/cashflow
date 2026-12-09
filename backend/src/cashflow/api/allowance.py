@@ -29,6 +29,7 @@ class AllowanceOut(BaseModel):
     start: date | None = None
     end: date | None = None
     end_estimated: bool | None = None
+    carried_over: Decimal | None = None
     fixed_income: Decimal | None = None
     fixed_expense: Decimal | None = None
     available: Decimal | None = None
@@ -63,6 +64,7 @@ def get_allowance(
             "start": a.month.start,
             "end": a.month.end,
             "end_estimated": a.month.end_estimated,
+            "carried_over": a.carried_over,
             "fixed_income": a.fixed_income,
             "fixed_expense": a.fixed_expense,
             "available": a.available,

@@ -9,7 +9,7 @@ from cashflow.api.accounts import supported_account
 from cashflow.api.auth import CurrentUser
 from cashflow.classify import Decision, Status, decide, review_count, review_groups
 from cashflow.db import DbSession
-from cashflow.fixvar import Confidence, Fixvar
+from cashflow.fixvar import Confidence, Direction, Fixvar
 from cashflow.runtime import RuntimeDep
 
 router = APIRouter()
@@ -30,6 +30,7 @@ class ReviewItemOut(BaseModel):
 
 class ReviewGroupOut(BaseModel):
     key: str
+    direction: Direction
     counterparty_name: str
     suggestion: Fixvar | None
     confidence: Confidence | None
@@ -64,6 +65,7 @@ def review(account_id: uuid.UUID, _: CurrentUser, session: DbSession) -> ReviewO
         groups=[
             ReviewGroupOut(
                 key=g.key,
+                direction=g.direction,
                 counterparty_name=g.counterparty_name,
                 suggestion=g.suggestion,
                 confidence=Confidence(g.confidence) if g.confidence else None,

@@ -5,6 +5,7 @@ import {
   deleteRule,
   getAccounts,
   getAllowance,
+  getFixedCosts,
   getReview,
   getRules,
   setBudgetAnchor,
@@ -39,6 +40,7 @@ export const keys = {
   review: ['review'] as const,
   rules: ['rules'] as const,
   allowance: ['allowance'] as const,
+  fixedCosts: ['fixedCosts'] as const,
 };
 
 export function useMe() {
@@ -155,6 +157,13 @@ export function useAllowance(accountId: string, day?: string) {
   });
 }
 
+export function useFixedCosts(accountId: string) {
+  return useQuery({
+    queryKey: [...keys.fixedCosts, accountId],
+    queryFn: () => getFixedCosts(accountId),
+  });
+}
+
 /** Decisions about fixed and variable change review, rules, sums and the allowance alike. */
 function useClassificationMutation<T>(mutationFn: (value: T) => Promise<unknown>) {
   const client = useQueryClient();
@@ -168,6 +177,7 @@ function useClassificationMutation<T>(mutationFn: (value: T) => Promise<unknown>
           keys.transactions,
           keys.summary,
           keys.allowance,
+          keys.fixedCosts,
           keys.accounts,
         ].map((queryKey) => client.invalidateQueries({ queryKey })),
       ),

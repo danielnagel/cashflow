@@ -288,6 +288,34 @@ def _anchored_offsets(
     return offsets
 
 
+def balance_before(session: Session, account_id: uuid.UUID, day: date) -> Decimal | None:
+    """The balance at the end of the day before, or None if its section has no balance the bank
+    confirmed."""
+    gaps = gaps_of(session, account_id)
+    index = sum(1 for gap in gaps if day > gap.gap_to)
+    offset = _anchored_offsets(session, account_id, gaps).get(index)
+    if offset is None:
+        return None
+    before = session.scalar(
+        select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+            Transaction.account_id == account_id,
+            _section(gaps) == index,
+            Transaction.booking_date < day,
+        )
+    )
+    return offset + Decimal(before or 0)
+
+
+def pending_total(session: Session, account_id: uuid.UUID) -> Decimal:
+    """Sum of the transactions the bank has noted but not booked yet."""
+    total = session.scalar(
+        select(func.coalesce(func.sum(PendingTransaction.amount), 0)).where(
+            PendingTransaction.account_id == account_id
+        )
+    )
+    return Decimal(total or 0)
+
+
 def transactions(
     session: Session,
     account_id: uuid.UUID,

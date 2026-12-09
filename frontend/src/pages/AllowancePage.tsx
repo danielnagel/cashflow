@@ -131,6 +131,7 @@ export function AllowancePage({ accountId, anchor }: Props) {
               'available',
               data.available,
               t('allowance.availableHint', {
+                carried: format.amount(data.carried_over ?? 0),
                 income: format.amount(data.fixed_income ?? 0),
                 expense: format.amount(data.fixed_expense ?? 0),
               }),

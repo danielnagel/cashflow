@@ -56,6 +56,7 @@ export function RulesPage({ accountId }: { accountId: string }) {
               <TableCell className="font-medium">{rule.counterparty_name}</TableCell>
               <TableCell className="text-sm text-muted-foreground">
                 {[
+                  t(`direction.${rule.direction}`),
                   rule.match_creditor_id && t('rules.creditor', { value: rule.match_creditor_id }),
                   rule.match_iban && t('rules.iban', { value: formatIban(rule.match_iban) }),
                   t('rules.name', { value: rule.match_name }),
